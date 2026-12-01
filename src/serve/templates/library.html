@@ -6,7 +6,7 @@
     <h1>Library</h1>
     <a class="button primary" href="/find">New search</a>
   </div>
-  <p class="muted" id="library-framing">A saved filter is the recipe for a search. Running it again searches GitHub live; frozen results stay with each Search.</p>
+  <p class="muted" id="library-framing">A saved filter keeps a search’s filters so you can run it again. Each run searches GitHub live; frozen results stay with each Search.</p>
   {% if error %}
   <div id="library-error" class="empty-state error-state" role="alert">
     <p>{{ error }}</p>
@@ -49,7 +49,7 @@
               <button class="button danger" type="button" data-open="delete-filter-{{ item.id }}"
                       data-delete-filter data-name="{{ item.name }}"
                       aria-label="Delete {{ item.name }}"
-                      title="Removes the recipe only; Searches and Corpora are untouched.">Delete</button>
+                      title="Removes the saved filter only; Searches and Corpora are untouched.">Delete</button>
               <noscript>
                 <form class="inline-form" action="/filters/{{ item.id }}/delete" method="post">
                   <input type="hidden" name="csrf" value="{{ csrf_token }}">
@@ -64,12 +64,12 @@
     </table>
   </div>
   {% if filters %}
-  <p class="muted" id="library-action-help">Run now finds matching repos now, saves their details, applies file and country rules, and freezes the results. Uses your GitHub allowance; can take minutes. Select a filter’s name to open it in the editor with no GitHub calls. Delete removes the recipe only; Searches and Corpora are untouched.</p>
+  <p class="muted" id="library-action-help">Run now finds matching repos now, saves their details, applies file and country rules, and freezes the results. Uses your GitHub allowance; can take minutes. Select a filter’s name to open it in the editor with no GitHub calls. Delete removes the saved filter only; Searches and Corpora are untouched.</p>
   {% endif %}
   {% if not filters and not error %}
   <div id="library-empty" class="empty-state">
     <p>No saved filters</p>
-    <p class="muted">A saved filter is the recipe for a search. Build one on the <a href="/find">New search</a> page and use Save to library to keep it here.</p>
+    <p class="muted">A saved filter keeps a search’s filters for reuse. Build one on the <a href="/find">New search</a> page and use Save to library to keep it here.</p>
     <p class="empty-actions">
       <a class="button ghost" href="/find?keywords=language%3Apython">Example: language:python</a>
       <a class="button ghost" href="/find?keywords=stars%3A%3E500">Example: stars:&gt;500</a>
@@ -86,11 +86,11 @@
       <button class="button ghost" type="button" data-close="delete-filter-{{ item.id }}"
               aria-label="Keep {{ item.name }}">Close</button>
     </div>
-    <p>This removes the recipe only; Searches and Corpora are untouched.</p>
+    <p>This removes the saved filter only; Searches and Corpora are untouched.</p>
     <form action="/filters/{{ item.id }}/delete" method="post">
       <input type="hidden" name="csrf" value="{{ csrf_token }}">
       <div class="form-actions">
-        <button class="button danger" type="submit">Delete recipe</button>
+        <button class="button danger" type="submit">Delete saved filter</button>
         <button class="button" type="button" data-close="delete-filter-{{ item.id }}">Cancel</button>
       </div>
     </form>

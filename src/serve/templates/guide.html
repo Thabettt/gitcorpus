@@ -1,0 +1,390 @@
+{% extends "base.html" %}
+{% block title %}Guide · gitcorpus{% endblock %}
+{% block body %}
+<div class="guide-layout">
+  <nav class="guide-toc" aria-label="On this page">
+    <details class="guide-toc-details" open>
+      <summary>On this page</summary>
+      <ol>
+        <li><a href="#overview">What gitcorpus does</a></li>
+        <li><a href="#quick-start">Quick start</a></li>
+        <li><a href="#setup">Connect GitHub</a></li>
+        <li><a href="#stages">Step by step</a>
+          <ol>
+            <li><a href="#search">Search</a></li>
+            <li><a href="#library">Library</a></li>
+            <li><a href="#corpus">Corpora</a></li>
+            <li><a href="#detect">Detections</a></li>
+            <li><a href="#analysis">Analysis</a></li>
+            <li><a href="#compare">Compare stacks</a></li>
+            <li><a href="#system">System</a></li>
+          </ol>
+        </li>
+        <li><a href="#reading">Reading your results</a></li>
+        <li><a href="#first-detection">Your first detection</a></li>
+        <li><a href="#faq">Why does it look like that?</a></li>
+        <li><a href="#glossary">Glossary</a></li>
+        <li><a href="#shortcuts">Keyboard shortcuts</a></li>
+      </ol>
+    </details>
+  </nav>
+
+  <div class="guide-main">
+    <section class="panel guide-section" id="overview" aria-labelledby="overview-title">
+      <div class="panel-head">
+        <h1 id="overview-title">Guide</h1>
+      </div>
+      <p class="guide-lede">gitcorpus builds <strong>complete, defensible sets of GitHub repositories</strong> and measures how they use AI coding agents. You describe the repos you want, it searches GitHub live, freezes exactly what it found with the time it looked, and lets you scan, analyse, compare and export the result.</p>
+      <p class="muted">The tabs follow that order. <strong>Collect</strong> builds the repo list; <strong>Study</strong> measures it. Click any step to jump to it.</p>
+      <ol class="guide-pipeline" aria-label="The gitcorpus workflow">
+        <li><a href="#search"><span class="guide-pipeline-group">Collect</span><span class="guide-pipeline-name">Search</span><span class="guide-pipeline-note">find repos live</span></a></li>
+        <li><a href="#corpus"><span class="guide-pipeline-group">Collect</span><span class="guide-pipeline-name">Corpus</span><span class="guide-pipeline-note">name the set (optional)</span></a></li>
+        <li><a href="#detect"><span class="guide-pipeline-group">Study</span><span class="guide-pipeline-name">Detection</span><span class="guide-pipeline-note">scan for agents</span></a></li>
+        <li><a href="#analysis"><span class="guide-pipeline-group">Study</span><span class="guide-pipeline-name">Analysis</span><span class="guide-pipeline-note">read the numbers</span></a></li>
+        <li><a href="#compare"><span class="guide-pipeline-group">Study</span><span class="guide-pipeline-name">Compare stacks</span><span class="guide-pipeline-note">across ecosystems</span></a></li>
+      </ol>
+    </section>
+
+    <section class="panel guide-section" id="quick-start" aria-labelledby="quick-start-title">
+      <div class="panel-head">
+        <h2 id="quick-start-title">Quick start</h2>
+        {% if progress_known %}
+        <span class="guide-progress mono" id="guide-progress">{{ steps_done }} of {{ steps | length }} done</span>
+        {% endif %}
+      </div>
+      <p class="muted">This list checks what this machine has already done, so it ticks itself off as you go.{% if not progress_known %} The database did not answer, so only the token step could be checked right now.{% endif %}</p>
+      <ol class="guide-checklist" id="guide-checklist">
+        {% for step in steps %}
+        <li class="guide-step" data-step="{{ step.key }}" data-state="{{ 'done' if step.done else ('unknown' if step.done is none else 'todo') }}">
+          <span class="guide-step-mark" aria-hidden="true">{% if step.done %}✓{% else %}{{ loop.index }}{% endif %}</span>
+          <div class="guide-step-body">
+            <p class="guide-step-title">{{ step.title }}<span class="sr-only"> — {{ 'done' if step.done else ('not checked' if step.done is none else 'to do') }}</span></p>
+            <p class="muted">{{ step.detail }}</p>
+          </div>
+          {% if not step.done %}
+          <a class="button{% if loop.index == 1 or (loop.previtem is defined and loop.previtem.done) %} primary{% else %} ghost{% endif %} guide-step-action" href="{{ step.href }}">{{ step.action }}</a>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+
+    <section class="panel guide-section" id="setup" aria-labelledby="setup-title">
+      <div class="panel-head"><h2 id="setup-title">Connect GitHub</h2></div>
+      <p>gitcorpus reads GitHub with a personal access token. A classic token, or a fine-grained token with read access to public repository metadata, is enough. It never needs write access.</p>
+      <ol class="guide-steps-list">
+        <li>Create a token on GitHub (Settings → Developer settings → Personal access tokens).</li>
+        <li>Set it as the <code>GITHUB_TOKEN</code> environment variable on this machine. To use several tokens, list them comma-separated in <code>GITHUB_TOKENS</code> instead.</li>
+        <li>Restart gitcorpus. A process that is already running does not see new environment variables.</li>
+        <li>Open <a href="/system">System</a>: the GitHub token check should say <strong>ok</strong>, and the dot next to System in the bar turns green when everything is healthy.</li>
+      </ol>
+      <p class="muted">The token itself is never shown in the app or stored in logs; only a fingerprint of it is recorded. Your <strong>allowance</strong> is GitHub’s hourly limit for that token: 5,000 REST requests and 5,000 GraphQL points. Home shows how many points are left.</p>
+    </section>
+
+    <section class="guide-section" id="stages" aria-labelledby="stages-title">
+      <h2 id="stages-title" class="guide-section-title">Step by step</h2>
+      <p class="muted guide-section-intro">One card per tab, in workflow order. Each badge says what a step costs:
+        <span class="guide-cost" data-cost="free">No GitHub calls</span>
+        <span class="guide-cost" data-cost="api">Uses your allowance</span>
+        <span class="guide-cost" data-cost="disk">Uses disk</span>
+      </p>
+
+      <article class="panel guide-card" id="search" aria-labelledby="search-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Collect</span>
+          <h3 id="search-title">Search</h3>
+          <span class="guide-cost" data-cost="api">Uses your allowance</span>
+          <a class="button ghost guide-card-open" href="/find">Open New search</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>A live measurement of GitHub: every repo that matches your filters right now, with each repo’s full details and the time it was measured. Finished searches are listed under <a href="/runs">Searches</a>.</dd>
+          <dt>When you need it</dt>
+          <dd>Always — every other step starts from a finished search.</dd>
+          <dt>What to do</dt>
+          <dd>
+            <ol>
+              <li>Click <strong>+ New search</strong> in the bar.</li>
+              <li>Fill in the filters GitHub understands (keywords, language, stars, dates…) and any <strong>extra rules</strong> GitHub cannot do itself, such as “has a Dockerfile” or “owner is in Germany”.</li>
+              <li>Optional: <strong>Check matches</strong> spends one request to show roughly how many repos GitHub will evaluate.</li>
+              <li><strong>Run search (live)</strong>. Progress shows on the search’s page; small searches take seconds, broad ones can take minutes.</li>
+            </ol>
+          </dd>
+          <dt>Done when</dt>
+          <dd>The search’s status says <strong>Finished</strong> (or <strong>Finished — incomplete</strong>; see <a href="#reading">Reading your results</a>).</dd>
+        </dl>
+        <p class="guide-tip">Mistyped filters are rejected before anything is sent to GitHub, with a hint, because GitHub would otherwise silently ignore them and return unfiltered results.</p>
+      </article>
+
+      <article class="panel guide-card" id="library" aria-labelledby="library-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Collect</span>
+          <h3 id="library-title">Library</h3>
+          <span class="guide-cost" data-cost="free">No GitHub calls</span>
+          <a class="button ghost guide-card-open" href="/filters">Open Library</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>Your saved filters. A saved filter keeps a search’s settings, not its results, so running it again is a brand-new live search.</dd>
+          <dt>When you need it</dt>
+          <dd>When you will repeat a search, for example to measure the same population again next month.</dd>
+          <dt>What to do</dt>
+          <dd>On New search, give the filter a name and click <strong>Save to library</strong> — or use <strong>Save filter…</strong> on a finished search. <strong>Download file</strong> exports the filter as a JSON file you can share; <strong>Use a filter file</strong> runs one.</dd>
+          <dt>Done when</dt>
+          <dd>The filter is listed in Library. <strong>Run now</strong> starts a new search from it (that run uses your allowance).</dd>
+        </dl>
+      </article>
+
+      <article class="panel guide-card" id="corpus" aria-labelledby="corpus-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Collect</span>
+          <h3 id="corpus-title">Corpora</h3>
+          <span class="guide-cost" data-cost="free">No GitHub calls</span>
+          <a class="button ghost guide-card-open" href="/corpora">Open Corpora</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>A <strong>named</strong> snapshot of a finished search: the exact repos and details as of the moment you freeze it. It does not copy any code.</dd>
+          <dt>When you need it</dt>
+          <dd>Optional. Every search is already frozen; a corpus gives the one you are building a study on a name and a note, so it is easy to find and cite later. You can run detections straight from a search without one.</dd>
+          <dt>What to do</dt>
+          <dd>Open a finished search and click <strong>Freeze as corpus…</strong>, then give it a unique name.</dd>
+          <dt>Done when</dt>
+          <dd>It appears under Corpora. Deleting a corpus never touches the search it came from.</dd>
+        </dl>
+      </article>
+
+      <article class="panel guide-card" id="detect" aria-labelledby="detect-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Study</span>
+          <h3 id="detect-title">Detections</h3>
+          <span class="guide-cost" data-cost="api">Uses your allowance</span>
+          <span class="guide-cost" data-cost="disk">or disk</span>
+          <a class="button ghost guide-card-open" href="/detections/new">New detection</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>A scan of a search’s repos for evidence of AI coding agents (agent config files, commit trailers, bot authors, PR descriptions, labels and more). Every repo gets per-agent evidence you can inspect and export.</dd>
+          <dt>When you need it</dt>
+          <dd>Whenever you want to know which repos use coding agents, and how much.</dd>
+          <dt>What to do</dt>
+          <dd>
+            <ol>
+              <li>Click <strong>Detect agent use</strong> on a finished search or corpus, or <strong>New detection</strong> to start from a search or an imported CSV/JSON export.</li>
+              <li>Pick a method, trace pack, agents, channels and an optional Top-N limit. The estimate updates as you change options. Not sure? Use <a href="#first-detection">the first-detection settings</a>.</li>
+              <li><strong>Start detection</strong>. Progress, stop and resume work like a search.</li>
+            </ol>
+          </dd>
+          <dt>Done when</dt>
+          <dd>The detection says <strong>Finished</strong>. Its page has the summary, per-repo evidence, and the exports: <strong>Export evidence</strong>, <strong>Export repos</strong>, and <strong>Export for Compare stacks</strong>.</dd>
+        </dl>
+        <p class="guide-tip">Detection looks at a recent window — the last 100 commits and the most recent 100 PRs and issues per repo — and labels it as windowed. It is a measurement of recent activity, not a full history.</p>
+      </article>
+
+      <article class="panel guide-card" id="analysis" aria-labelledby="analysis-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Study</span>
+          <h3 id="analysis-title">Analysis</h3>
+          <span class="guide-cost" data-cost="free">No GitHub calls</span>
+          <a class="button ghost guide-card-open" href="/analysis">Open Analysis</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>Ready-made tables and charts computed from a finished detection: agent share, adoption by country, size, stars, commits and language, agent debuts, creation cohorts, robustness checks and more.</dd>
+          <dt>When you need it</dt>
+          <dd>After a detection finishes (fully or incomplete).</dd>
+          <dt>What to do</dt>
+          <dd>Open Analysis, pick a finished detection and click <strong>Open analysis</strong>. Switch between the report and its <strong>Dashboard</strong> of charts; every panel explains how to read it.</dd>
+          <dt>Done when</dt>
+          <dd>You can read the numbers you need, or export them.</dd>
+        </dl>
+      </article>
+
+      <article class="panel guide-card" id="compare" aria-labelledby="compare-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Study</span>
+          <h3 id="compare-title">Compare stacks</h3>
+          <span class="guide-cost" data-cost="free">No GitHub calls</span>
+          <a class="button ghost guide-card-open" href="/compare">Open Compare stacks</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>A side-by-side comparison of agent adoption across language ecosystems — for example Python vs Rust vs Go — computed in your browser.</dd>
+          <dt>When you need it</dt>
+          <dd>When you have finished detections for two or more stacks.</dd>
+          <dt>What to do</dt>
+          <dd>
+            <ol>
+              <li>On each finished detection’s page, type a stack name (e.g. “Python”) and click <strong>Export for Compare stacks</strong>. You get one CSV per stack.</li>
+              <li>Open Compare stacks and drop all the CSVs onto the upload area.</li>
+            </ol>
+          </dd>
+          <dt>Done when</dt>
+          <dd>The charts appear. <strong>Export HTML</strong> or <strong>Export PDF</strong> saves the comparison.</dd>
+        </dl>
+      </article>
+
+      <article class="panel guide-card" id="system" aria-labelledby="system-title">
+        <div class="guide-card-head">
+          <span class="guide-card-group">Settings</span>
+          <h3 id="system-title">System</h3>
+          <span class="guide-cost" data-cost="free">No GitHub calls</span>
+          <a class="button ghost guide-card-open" href="/system">Open System</a>
+        </div>
+        <dl class="guide-facts">
+          <dt>What it is</dt>
+          <dd>Health (database, Redis, token), recent performance, and the <strong>Limits</strong> that cap how broad a search may be and how many repos it saves. The dot next to System in the bar is the same health check: green is healthy.</dd>
+          <dt>When you need it</dt>
+          <dd>When setting up, when something looks stuck, or before a very large run.</dd>
+          <dt>What to do</dt>
+          <dd>Check the status cards first. <strong>Open limits</strong> to change run limits, or to choose single-token or four-account detection.</dd>
+          <dt>Done when</dt>
+          <dd>Everything you need says <strong>ok</strong>. Redis being down is not fatal: searches still run, with slower pacing.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section class="panel guide-section" id="reading" aria-labelledby="reading-title">
+      <div class="panel-head"><h2 id="reading-title">Reading your results</h2></div>
+
+      <h3>On a search’s page</h3>
+      <table class="data-table guide-table">
+        <caption class="sr-only">Search counts</caption>
+        <thead><tr><th scope="col">Number</th><th scope="col">What it means</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Found</th><td>How many repos GitHub said match the search part of your filters. GitHub reports this as an estimate.</td></tr>
+          <tr><th scope="row">Saved</th><td>Repo records written while fetching each repo’s current details — new records plus refreshed ones, so it can be higher than Found.</td></tr>
+          <tr><th scope="row">Passed filters</th><td>Repos that also met your extra rules (files, country). <strong>This is the number in your results.</strong></td></tr>
+          <tr><th scope="row">Unavailable</th><td>Repos that were deleted or went private between being found and being fetched. They are recorded, not silently dropped.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Statuses</h3>
+      <dl class="guide-defs">
+        <dt><span class="pill done">Finished</span></dt><dd>Completed with nothing cut short.</dd>
+        <dt><span class="pill partial">Finished — incomplete</span></dt><dd>Completed, but something was cut short — a timed-out page, GitHub’s 1,000-result cap, a budget or limit stop. The warnings on the search’s page say exactly what. <strong>Resume</strong> picks it up again.</dd>
+        <dt><span class="pill cancelled">Stopped</span></dt><dd>You stopped it. It can be resumed.</dd>
+        <dt><span class="pill failed">Failed</span></dt><dd>An error ended it; the page says why. Fix the cause, then resume or search again.</dd>
+      </dl>
+
+      <h3>Data quality</h3>
+      <p>Each search runs automatic checks: counts match what was stored, no duplicate repos, how many repos are missing a language, licence or country, and whether the export is readable. <strong>warn</strong> with “needs attention” flags gaps worth knowing about before you publish numbers — it does not mean the search failed. Missing country, for example, is common because many owners leave their location empty.</p>
+
+      <h3>On a detection’s page</h3>
+      <dl class="guide-defs">
+        <dt>Repos scanned</dt><dd>Repos the detection looked at.</dd>
+        <dt>With any signal</dt><dd>Repos with at least one piece of evidence for a selected agent. A repo with 200 matching commits still counts once.</dd>
+        <dt>Unavailable</dt><dd>Repos the API could not read (deleted, renamed, private, or a failure that survived retries). They are never counted as clean; resume the detection to retry them.</dd>
+        <dt>Windowed commit ratio</dt><dd>Of the recent commits inspected, the share written with a coding agent. The levels are experimental (&lt;1%), limited (1–5%), consistent (5–20%) and pervasive (&gt;20%).</dd>
+        <dt>First signal</dt><dd>The earliest agent evidence inside the window. Real first use can be earlier, because detection only looks at recent history.</dd>
+      </dl>
+    </section>
+
+    <section class="panel guide-section" id="first-detection" aria-labelledby="first-detection-title">
+      <div class="panel-head"><h2 id="first-detection-title">Your first detection</h2></div>
+      <p>Start with a small pilot so you see results in minutes and learn what a full run will cost.</p>
+      <table class="data-table guide-table">
+        <caption class="sr-only">Recommended first-detection settings</caption>
+        <thead><tr><th scope="col">Option</th><th scope="col">Pick</th><th scope="col">Why</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Method</th><td>GitHub API</td><td>The default. No downloads, starts instantly, and the only method that reads every channel. Use <strong>Local clone</strong> for very large corpora (no API quota, uses disk and needs git) or <strong>Hybrid</strong> for clone speed plus PR metadata.</td></tr>
+          <tr><th scope="row">Trace pack</th><td>The pack selected by default</td><td>The set of patterns that recognises each agent. Packs are frozen, so results stay reproducible.</td></tr>
+          <tr><th scope="row">Agents</th><td>All</td><td>Narrowing agents narrows matching, not fetching, so it saves little.</td></tr>
+          <tr><th scope="row">Channels</th><td>Leave as selected</td><td>Each channel is one kind of evidence; the cost of each is shown next to it.</td></tr>
+          <tr><th scope="row">Top-N repos</th><td>50</td><td>Detection walks repos by stars, most first. A pilot of 50 shows real results fast; clear the box to scan everything.</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">Watch the estimate under the options before you start: it shows the calls and time the run will need with your current choices.</p>
+    </section>
+
+    <section class="panel guide-section" id="faq" aria-labelledby="faq-title">
+      <div class="panel-head"><h2 id="faq-title">Why does it look like that?</h2></div>
+      <div class="guide-faq">
+        <details>
+          <summary>Why is “Found” only an estimate?</summary>
+          <p>GitHub’s search reports its total as an approximation, and its index can lag behind recent pushes. gitcorpus shows the number GitHub gave, and counts what it actually collected separately.</p>
+        </details>
+        <details>
+          <summary>Why was my filter rejected?</summary>
+          <p>Before any request is sent, every filter is checked against what GitHub really supports. A typo such as <code>updated:</code> (the real one is <code>pushed:</code>) would make GitHub quietly ignore it and return unfiltered results, so gitcorpus stops it with a hint instead.</p>
+        </details>
+        <details>
+          <summary>Why do broad searches take longer?</summary>
+          <p>GitHub returns at most 1,000 results per query. To get everything, gitcorpus slices a broad search into date ranges small enough to fit under that cap and fetches each slice. More matching repos means more slices.</p>
+        </details>
+        <details>
+          <summary>Why is “Saved” bigger than “Found”?</summary>
+          <p>Saved counts records written while fetching details — new plus refreshed — so it can exceed Found. Use <strong>Passed filters</strong> for the size of your result.</p>
+        </details>
+        <details>
+          <summary>Why does the same filter give different results later?</summary>
+          <p>Every search is a fresh measurement: stars change, repos are created, renamed or deleted. Each search keeps its own frozen results and timestamp, so nothing is overwritten. Use <strong>Compare with…</strong> on a search to see what was added and removed.</p>
+        </details>
+        <details>
+          <summary>Why is a country “Unknown”?</summary>
+          <p>Owner location is free text and often empty or vague (“remote”, “🌍”). gitcorpus only assigns a country when the evidence agrees, and leaves the rest as Unknown rather than guessing.</p>
+        </details>
+        <details>
+          <summary>Why don’t agent shares add up to 100%?</summary>
+          <p>A repo can use several agents, so it counts towards each of them.</p>
+        </details>
+        <details>
+          <summary>What is the difference between a search and a corpus?</summary>
+          <p>Both are frozen. A corpus is a search you have given a name and note, for the result set you build a study on. Detections can start from either.</p>
+        </details>
+        <details>
+          <summary>Does anything download code?</summary>
+          <p>Only two things: <strong>Clone code…</strong> on a search, and the Local clone and Hybrid detection methods. Everything else reads metadata through the API.</p>
+        </details>
+        <details>
+          <summary>A run seems stuck. What now?</summary>
+          <p>Check <a href="/system">System</a>: the token and points left on Home, and whether Redis or the database is down. A run waiting for GitHub’s allowance to reset continues on its own. Long runs can be stopped and resumed safely.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="panel guide-section" id="glossary" aria-labelledby="glossary-title">
+      <div class="panel-head"><h2 id="glossary-title">Glossary</h2></div>
+      <dl class="guide-glossary">
+        <dt id="term-allowance">Allowance</dt><dd>GitHub’s hourly request limit per token: 5,000 REST requests and 5,000 GraphQL points.</dd>
+        <dt id="term-agent">Agent</dt><dd>An AI coding tool detection can recognise, such as Claude Code, Copilot or Cursor.</dd>
+        <dt id="term-channel">Channel</dt><dd>One kind of evidence a detection checks: <code>file</code>, <code>author</code>, <code>branch</code>, <code>bot</code>, <code>commit_trailer</code>, <code>pr_metadata</code>, <code>issue</code>, <code>label</code>.</dd>
+        <dt id="term-corpus">Corpus</dt><dd>A named, frozen snapshot of a finished search.</dd>
+        <dt id="term-detection">Detection</dt><dd>A scan of a search’s repos for coding-agent evidence.</dd>
+        <dt id="term-eligible">Eligible repo</dt><dd>A repo whose every selected detection channel completed successfully. Some analysis tables only count these, so gaps cannot pose as “no agent”.</dd>
+        <dt id="term-evidence">Evidence</dt><dd>One stored finding — a file, commit, PR or label — tying a repo to an agent.</dd>
+        <dt id="term-extra-rules">Extra rules</dt><dd>Filters GitHub cannot run itself (files, owner country, commit counts). gitcorpus checks them after fetching each repo.</dd>
+        <dt id="term-filter-hash">Filter hash</dt><dd>A short fingerprint of a search’s exact filters. Equal hashes mean the same filters.</dd>
+        <dt id="term-fetching">Fetching details</dt><dd>Reading each matching repo’s full current record (topics, licence, counts, dates). This reads metadata only; it does not download code.</dd>
+        <dt id="term-saved-filter">Saved filter</dt><dd>A search’s settings kept in the Library for reuse. It holds no results and no token.</dd>
+        <dt id="term-search">Search</dt><dd>One live measurement of GitHub with your filters, frozen with the time it ran.</dd>
+        <dt id="term-slice">Slice</dt><dd>A date range of a broad search, small enough to stay under GitHub’s 1,000-result cap.</dd>
+        <dt id="term-trace-pack">Trace pack</dt><dd>A frozen set of patterns used to recognise agents. Each pack lists the agents and channels it supports.</dd>
+        <dt id="term-windowed">Windowed</dt><dd>Limited to recent activity: the last 100 commits and most recent 100 PRs and issues per repo.</dd>
+      </dl>
+    </section>
+
+    <section class="panel guide-section" id="shortcuts" aria-labelledby="shortcuts-guide-title">
+      <div class="panel-head"><h2 id="shortcuts-guide-title">Keyboard shortcuts</h2></div>
+      <p>Press <kbd>?</kbd> anywhere for the full list. The ones you will use most:</p>
+      <ul class="guide-keys">
+        <li><kbd>g</kbd> <kbd>n</kbd> New search</li>
+        <li><kbd>g</kbd> <kbd>s</kbd> Searches</li>
+        <li><kbd>g</kbd> <kbd>d</kbd> Detections</li>
+        <li><kbd>g</kbd> <kbd>a</kbd> Analysis</li>
+        <li><kbd>j</kbd> / <kbd>k</kbd> Move through table rows, <kbd>Enter</kbd> to open</li>
+      </ul>
+    </section>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  // The contents list sits above the page on narrow screens; start it closed there.
+  var toc = document.querySelector(".guide-toc-details");
+  if (toc && window.matchMedia("(max-width: 1040px)").matches) {
+    toc.removeAttribute("open");
+  }
+})();
+</script>
+{% endblock %}

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Dashboard · gitcorpus{% endblock %}
+{% block title %}Home · gitcorpus{% endblock %}
 {% block body %}
 <section class="panel">
   <div class="panel-head">
-    <h1>Dashboard</h1>
+    <h1>Home</h1>
   </div>
   <p class="provenance mono">checked now · database · queue · token</p>
   <div class="health-grid">
@@ -29,7 +29,7 @@
 </section>
 <section class="panel">
   <div class="panel-head">
-    <h2>Recent runs</h2>
+    <h2>Recent searches</h2>
   </div>
   <p class="provenance mono">each search frozen with its own ran_at</p>
   <div class="table-wrap">
@@ -37,8 +37,8 @@
       <thead>
         <tr>
           <th scope="col" class="col-gutter"><span class="sr-only">Row</span></th>
-          <th scope="col">Run</th>
-          <th scope="col">Search ID</th>
+          <th scope="col">Search</th>
+          <th scope="col">Filter hash</th>
           <th scope="col">Status</th>
           <th scope="col" class="num">Found</th>
           <th scope="col" class="num">Saved</th>
@@ -65,7 +65,7 @@
   <p class="ledger-foot mono">live measurement · each search frozen with its own ran_at</p>
   {% if runs_error %}
   <div id="runs-error" class="empty-state error-state" role="alert">
-    <p>Recent runs unavailable</p>
+    <p>Recent searches unavailable</p>
     <p class="muted">The database did not answer; health cards above show the current status.</p>
   </div>
   {% endif %}

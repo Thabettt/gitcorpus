@@ -46,6 +46,7 @@ from serve.filter_spec import (
     spec_to_dict,
     spec_to_query,
 )
+from serve.guide import register_guide
 from serve.library import (
     LibraryError,
     create_filter,
@@ -1135,6 +1136,7 @@ def create_app(
     register_corpora(application, engine_factory=engine_for)
     register_analysis(application, engine_factory=engine_for)
     register_compare(application)
+    register_guide(application, engine_factory=engine_for, health_snapshot=health_snapshot)
 
     from serve.detect import register_detect
 
