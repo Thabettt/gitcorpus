@@ -127,7 +127,7 @@ def test_settings_page_renders_current_values(clean, tmp_path, monkeypatch):
     assert "Repos to save details for" in response.text
     assert "safety limits" in response.text
     assert re.search(r"keep well under GitHub’s ceiling", response.text, re.IGNORECASE)
-    assert '<a href="/system" aria-current="page">System</a>' in response.text
+    assert 'href="/system" aria-current="page"' in response.text
 
 
 def test_settings_page_never_renders_the_token(clean, tmp_path, monkeypatch):

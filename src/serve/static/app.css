@@ -224,13 +224,94 @@ a:hover {
   text-decoration: none;
 }
 
+.brand[aria-current="page"] {
+  color: var(--gc-heading);
+}
+
+/* The one primary action, always visible next to the brand. */
+.site-header .nav-new {
+  flex: none;
+  min-height: 2rem;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+
+.site-header .nav-new:hover {
+  text-decoration: none;
+}
+
+.site-header .nav-new[aria-current="page"] {
+  box-shadow: 0 0 0 2px var(--gc-surface), 0 0 0 3.5px var(--gc-accent);
+}
+
+/* Shown only on small screens once JS is available (see Small screens). */
+.site-header .nav-toggle {
+  display: none;
+}
+
 .site-nav {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
   gap: 0.15rem;
-  margin-right: auto;
   min-width: 0;
+}
+
+/* Workflow groups: Collect | Study, then the machine utility on the right. */
+.nav-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.15rem;
+}
+
+.site-nav a {
+  white-space: nowrap;
+}
+
+.nav-group + .nav-group {
+  margin-left: 0.45rem;
+  padding-left: 0.6rem;
+  border-left: 1px solid var(--gc-border);
+}
+
+.site-nav .nav-group-utility {
+  margin-left: auto;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* Group names are read by screen readers; they become visible headings in
+   the small-screen menu. */
+.nav-group-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.site-nav .nav-system {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.site-nav .nav-system:hover .dot,
+.site-nav .nav-system:hover > span {
+  filter: brightness(1.15);
+}
+
+.site-header .button.ghost.icon-button {
+  width: 2rem;
+  padding: 0;
+  font-size: 0.8rem;
 }
 
 .site-nav a,
@@ -276,17 +357,6 @@ a:hover {
   cursor: not-allowed;
 }
 
-.status-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2rem;
-  min-height: 2rem;
-  padding: 0.3rem;
-  border-radius: 4px;
-  flex: none;
-}
-
 .site-header .button.ghost {
   flex: none;
   min-height: 2rem;
@@ -302,16 +372,6 @@ a:hover {
 .site-header kbd {
   flex: none;
   cursor: help;
-}
-
-.status-link:hover {
-  background: var(--gc-surface-alt);
-  text-decoration: none;
-}
-
-.status-link:hover .dot,
-.status-link:hover > span {
-  filter: brightness(1.15);
 }
 
 /* ── Content column ─────────────────────────────────────────────── */
@@ -1883,12 +1943,80 @@ kbd {
 
 /* ── Small screens ─────────────────────────────────────────────── */
 
-@media (max-width: 760px) {
+/* Below this width the grouped nav no longer fits on one line, so it
+   collapses into a Menu panel (with JS) or wraps (without JS). */
+@media (max-width: 1120px) {
   .site-header {
     flex-wrap: wrap;
+  }
+
+  .site-nav,
+  .nav-group {
+    flex-wrap: wrap;
+  }
+
+  .js .site-header .nav-toggle {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  /* With JS, the nav collapses into a grouped menu panel under the bar. */
+  .js .site-nav {
+    display: none;
+    order: 10;
+    flex: 1 0 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0.25rem 0 0.5rem;
+  }
+
+  .js .site-nav.is-open {
+    display: flex;
+  }
+
+  .js .site-nav .nav-group,
+  .js .site-nav .nav-group + .nav-group,
+  .js .site-nav .nav-group-utility {
+    flex-direction: column;
+    align-items: stretch;
+    margin: 0;
+    padding: 0.4rem 0 0.2rem;
+    border-left: 0;
+    border-top: 1px solid var(--gc-border);
+  }
+
+  .js .site-nav .nav-group-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0.2rem 0.75rem 0.3rem;
+    overflow: visible;
+    clip: auto;
+    font-family: var(--gc-mono);
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gc-muted);
+  }
+
+  .js .site-nav a {
+    padding: 0.6rem 0.75rem;
+  }
+}
+
+@media (max-width: 760px) {
+  .site-header {
     height: auto;
     padding: 0.5rem 1rem;
-    gap: 0.5rem 0.75rem;
+    gap: 0.5rem 0.6rem;
+  }
+
+  /* Keyboard shortcuts are a desktop affordance. */
+  .site-header #shortcuts-open {
+    display: none;
   }
 
   .health-grid {
@@ -3782,3 +3910,440 @@ kbd {
 .pool-state.ok { color: var(--gc-ok); background: var(--gc-ok-bg); }
 .pool-state.warn { color: var(--gc-warn); background: var(--gc-warn-bg); }
 .pool-state.down { color: var(--gc-down); background: var(--gc-down-bg); }
+
+/* ── Guide ─────────────────────────────────────────────────────── */
+
+.guide-layout {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.guide-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.guide-toc {
+  position: sticky;
+  top: 4.5rem;
+  font-size: 0.86rem;
+}
+
+.guide-toc summary {
+  font-family: var(--gc-mono);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gc-muted);
+  padding: 0.25rem 0 0.5rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.guide-toc summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-toc summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 1rem;
+}
+
+.guide-toc details[open] > summary::before {
+  content: "▾";
+}
+
+.guide-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.guide-toc ol ol {
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--gc-border);
+  margin: 0.1rem 0 0.3rem 0.6rem;
+}
+
+.guide-toc a {
+  display: block;
+  padding: 0.28rem 0.6rem;
+  border-radius: 4px;
+  color: var(--gc-muted);
+}
+
+.guide-toc a:hover {
+  color: var(--gc-heading);
+  background: var(--gc-surface-alt);
+  text-decoration: none;
+}
+
+.guide-section {
+  scroll-margin-top: 4.5rem;
+}
+
+.guide-section h3 {
+  margin-top: 1.4rem;
+}
+
+.guide-section-title {
+  margin: 0.5rem 0 0.25rem;
+}
+
+.guide-section-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 1rem;
+}
+
+.guide-lede {
+  font-size: 1.02rem;
+  max-width: 62ch;
+}
+
+/* Pipeline: Search → Corpus → Detection → Analysis → Compare */
+.guide-pipeline {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.1rem;
+  margin: 1.25rem 0 0.25rem;
+  padding: 0;
+}
+
+.guide-pipeline li {
+  position: relative;
+}
+
+.guide-pipeline li + li::before {
+  content: "→";
+  position: absolute;
+  left: -0.95rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--gc-muted);
+}
+
+.guide-pipeline a {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  height: 100%;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--gc-border);
+  border-radius: 6px;
+  background: var(--gc-surface-alt);
+  color: var(--gc-text);
+}
+
+.guide-pipeline a:hover {
+  border-color: var(--gc-accent);
+  text-decoration: none;
+}
+
+.guide-pipeline-group,
+.guide-card-group {
+  font-family: var(--gc-mono);
+  font-size: 0.64rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gc-muted);
+}
+
+.guide-pipeline-name {
+  font-weight: 650;
+  color: var(--gc-heading);
+}
+
+.guide-pipeline-note {
+  font-size: 0.8rem;
+  color: var(--gc-muted);
+}
+
+/* Quick-start checklist */
+.guide-progress {
+  font-size: 0.78rem;
+  color: var(--gc-muted);
+}
+
+.guide-checklist {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.guide-step {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--gc-border);
+  border-radius: 6px;
+}
+
+.guide-step p {
+  margin: 0;
+}
+
+.guide-step-title {
+  font-weight: 600;
+  color: var(--gc-heading);
+}
+
+.guide-step-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--gc-border-strong);
+  font-family: var(--gc-mono);
+  font-size: 0.8rem;
+  color: var(--gc-muted);
+}
+
+.guide-step[data-state="done"] {
+  background: var(--gc-ok-bg);
+  border-color: transparent;
+}
+
+.guide-step[data-state="done"] .guide-step-mark {
+  border-color: var(--gc-ok);
+  background: var(--gc-ok);
+  color: var(--gc-surface);
+  font-weight: 700;
+}
+
+.guide-step[data-state="done"] .guide-step-title {
+  color: var(--gc-text);
+}
+
+.guide-step-action {
+  white-space: nowrap;
+}
+
+/* Cost badges */
+.guide-cost {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.guide-cost[data-cost="free"] {
+  color: var(--gc-ok);
+  background: var(--gc-ok-bg);
+}
+
+.guide-cost[data-cost="api"] {
+  color: var(--gc-warn);
+  background: var(--gc-warn-bg);
+}
+
+.guide-cost[data-cost="disk"] {
+  color: var(--gc-run);
+  background: var(--gc-run-bg);
+}
+
+/* Stage cards */
+.guide-card {
+  scroll-margin-top: 4.5rem;
+  margin-bottom: 1rem;
+}
+
+.guide-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.guide-card-head h3 {
+  margin: 0;
+  flex: none;
+}
+
+.guide-card-group {
+  flex-basis: 100%;
+}
+
+.guide-card-open {
+  margin-left: auto;
+}
+
+.guide-facts {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.55rem 1rem;
+  margin: 0;
+}
+
+.guide-facts dt {
+  font-weight: 600;
+  color: var(--gc-muted);
+  font-size: 0.86rem;
+}
+
+.guide-facts dd {
+  margin: 0;
+}
+
+.guide-facts ol,
+.guide-steps-list {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.guide-facts ol li + li,
+.guide-steps-list li + li {
+  margin-top: 0.3rem;
+}
+
+.guide-tip {
+  margin: 0.9rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--gc-accent);
+  background: var(--gc-accent-soft);
+  border-radius: 0 4px 4px 0;
+  font-size: 0.88rem;
+}
+
+.guide-table {
+  margin: 0.5rem 0 0.25rem;
+}
+
+.guide-table th[scope="row"] {
+  white-space: nowrap;
+}
+
+.guide-table td {
+  white-space: normal;
+}
+
+.guide-defs,
+.guide-glossary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.55rem 1.1rem;
+  margin: 0.5rem 0 0;
+}
+
+.guide-defs dt,
+.guide-glossary dt {
+  font-weight: 600;
+  color: var(--gc-heading);
+}
+
+.guide-defs dd,
+.guide-glossary dd {
+  margin: 0;
+}
+
+.guide-glossary dt {
+  scroll-margin-top: 4.5rem;
+}
+
+.guide-faq details {
+  border-bottom: 1px solid var(--gc-border);
+  padding: 0.65rem 0;
+}
+
+.guide-faq details:last-child {
+  border-bottom: 0;
+}
+
+.guide-faq summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--gc-heading);
+}
+
+.guide-faq details p {
+  margin: 0.5rem 0 0.2rem;
+  max-width: 70ch;
+}
+
+.guide-keys {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+@media (max-width: 1040px) {
+  .guide-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .guide-toc {
+    position: static;
+    background: var(--gc-surface);
+    border: 1px solid var(--gc-border);
+    border-radius: 8px;
+    padding: 0.5rem 1rem;
+  }
+
+  .guide-pipeline {
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .guide-pipeline {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.4rem;
+  }
+
+  .guide-pipeline li + li::before {
+    content: "↓";
+    left: 50%;
+    top: -1.15rem;
+    transform: translateX(-50%);
+  }
+
+  .guide-step {
+    grid-template-columns: 2rem minmax(0, 1fr);
+  }
+
+  .guide-step-action {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .guide-facts,
+  .guide-defs,
+  .guide-glossary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .guide-facts dd,
+  .guide-defs dd,
+  .guide-glossary dd {
+    margin-bottom: 0.6rem;
+  }
+
+  .guide-card-open {
+    margin-left: 0;
+  }
+}

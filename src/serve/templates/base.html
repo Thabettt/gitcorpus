@@ -9,6 +9,7 @@
 <script>
 (function () {
   "use strict";
+  document.documentElement.classList.add("js");
   try {
     var stored = window.localStorage.getItem("gc-theme");
     if (stored === "light" || stored === "dark") {
@@ -32,21 +33,31 @@
 <a class="skip-link" href="#content">Skip to content</a>
 <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
 <header class="site-header">
-  <a class="brand" href="/">gitcorpus</a>
   {% set path = request.url.path %}
+  <a class="brand" href="/" title="Home"{% if path == "/" %} aria-current="page"{% endif %}>gitcorpus<span class="sr-only"> home</span></a>
+  <a id="nav-new-search" class="button primary nav-new" href="/find"{% if path.startswith("/find") or path.startswith("/vsearch") %} aria-current="page"{% endif %} title="New search (g then n)"><span aria-hidden="true">+</span> New search</a>
+  <button id="nav-toggle" class="button ghost nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
   <nav id="main-nav" class="site-nav" aria-label="Primary">
-    <a href="/"{% if path == "/" %} aria-current="page"{% endif %}>Home</a>
-    <a href="/runs"{% if path.startswith("/runs") %} aria-current="page"{% endif %}>Searches</a>
-    <a href="/corpora"{% if path.startswith("/corpora") %} aria-current="page"{% endif %}>Corpora</a>
-    <a href="/filters"{% if path.startswith("/filters") %} aria-current="page"{% endif %}>Library</a>
-    <a href="/system"{% if path in ("/system", "/settings") %} aria-current="page"{% endif %}>System</a>
-    <a href="/detections"{% if path.startswith("/detections") %} aria-current="page"{% endif %}>Detections</a>
-    <a href="/analysis"{% if path.startswith("/analysis") %} aria-current="page"{% endif %}>Analysis</a>
-    <a href="/compare"{% if path.startswith("/compare") %} aria-current="page"{% endif %}>Cross Stack</a>
+    <div class="nav-group" role="group" aria-labelledby="nav-group-collect">
+      <span class="nav-group-label" id="nav-group-collect">Collect</span>
+      <a href="/runs"{% if path.startswith("/runs") %} aria-current="page"{% endif %}>Searches</a>
+      <a href="/corpora"{% if path.startswith("/corpora") %} aria-current="page"{% endif %}>Corpora</a>
+      <a href="/filters"{% if path.startswith("/filters") %} aria-current="page"{% endif %}>Library</a>
+    </div>
+    <div class="nav-group" role="group" aria-labelledby="nav-group-study">
+      <span class="nav-group-label" id="nav-group-study">Study</span>
+      <a href="/detections"{% if path.startswith("/detections") %} aria-current="page"{% endif %}>Detections</a>
+      <a href="/analysis"{% if path.startswith("/analysis") %} aria-current="page"{% endif %}>Analysis</a>
+      <a href="/compare"{% if path.startswith("/compare") %} aria-current="page"{% endif %}>Compare stacks</a>
+    </div>
+    <div class="nav-group nav-group-utility" role="group" aria-labelledby="nav-group-utility">
+      <span class="nav-group-label" id="nav-group-utility">Help &amp; settings</span>
+      <a href="/guide"{% if path.startswith("/guide") %} aria-current="page"{% endif %}>Guide</a>
+      <a class="nav-system" href="/system"{% if path in ("/system", "/settings", "/metrics") %} aria-current="page"{% endif %} title="Health, performance and limits"><span>System</span><span hx-get="/partials/status-dot" hx-trigger="load, every 30s" hx-swap="outerHTML"></span></a>
+    </div>
   </nav>
-  <a class="status-link" href="/system" aria-label="System status"><span hx-get="/partials/status-dot" hx-trigger="load, every 30s" hx-swap="outerHTML"></span></a>
-  <button id="shortcuts-open" class="button ghost" type="button" data-open="shortcuts-modal" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
-  <button id="theme-toggle" class="button ghost" type="button" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">Theme</button>
+  <button id="shortcuts-open" class="button ghost icon-button" type="button" data-open="shortcuts-modal" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+  <button id="theme-toggle" class="button ghost icon-button" type="button" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg></button>
 </header>
 <main id="content" class="content">
 {% block body %}{% endblock %}
