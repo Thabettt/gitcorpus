@@ -1,5 +1,15 @@
 """Generate the 2026-11-15 trace-pack catalogue (schema v2).
 
+Kept unchanged as the record of the frozen 2026-11-15 pack. It has two known bugs,
+corrected in 2026-12-01 (scripts/build_trace_pack_2026_12_01.py):
+
+* ``template()`` falls back to the first rule of the previous pack (an Aider rule)
+  for families with no rules there, and ``make_rule()`` copies its ``lineage`` and
+  ``layer``, so 17 rules roll up to Aider.
+* ``make_rule()`` sets lifecycle from the family category (``legacy`` for
+  legacy-only families, else ``current``), not from an existing rule for the same
+  paths or from the family's status. Rules for one file can then disagree.
+
 The pack is built, never hand-edited, from three inputs:
 
 1. **Baseline floor** — the published *Agentic Much?* heuristics (Robbes et al.,
