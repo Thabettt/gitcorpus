@@ -6,6 +6,12 @@ Static checks (no database):
   * every rule id of the previous pack still exists (as a rule or a rejection);
   * every positive rule declares ``provenance.cohort`` and ``provenance.validation``.
 
+Consistency checks (from ``2026-12-01``, see ``consistency_checks``):
+  * every rule rolls up to its own family's rollup;
+  * within a family, path rules that can match the same path share one lifecycle
+    status, so one file never counts as both current and historical;
+  * every rule of a ``retired`` family is ``retired``.
+
 Replay (``--run``): re-evaluates the file and branch evidence stored for a past
 detection run through the new pack and reports, per legacy agent, how many
 repo-agent pairs the new pack still detects. No GitHub API calls are made.
@@ -23,9 +29,13 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+# First pack held to ``consistency_checks``; earlier packs are frozen as built.
+CONSISTENCY_FROM = "2026-12-01"
 
 
 def static_checks(
@@ -60,6 +70,99 @@ def static_checks(
             provenance = rule.get("provenance") or {}
             if "cohort" not in provenance or "validation" not in provenance:
                 errors.append(f"rule {rule['id']} lacks provenance.cohort/validation")
+    return errors
+
+
+def _path_matches(spec: dict, path: str) -> bool:
+    if spec.get("root") and "/" in path:
+        return False
+    regex = spec.get("regex")
+    if regex is None:
+        return spec.get("equals") is not None and path == spec["equals"]
+    flags = 0 if spec.get("case_sensitive", True) else re.IGNORECASE
+    return re.search(regex, path, flags) is not None
+
+
+def _top_level_alternatives(body: str) -> list[str]:
+    depth, current, out = 0, "", []
+    for char in body:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "|" and depth == 0:
+            out.append(current)
+            current = ""
+        else:
+            current += char
+    out.append(current)
+    return out
+
+
+def sample_paths(spec: dict) -> set[str]:
+    """Concrete paths a path rule matches, for overlap checks.
+
+    Each top-level alternative becomes a literal (``.+``/``.*`` as ``x.md``,
+    ``[^/]+`` as ``x``, an inner group as its first branch, lookaheads dropped),
+    tried at the root, nested under ``pkg/`` and as a folder. Only paths the rule
+    really matches are kept, so the expansion never invents a match.
+    """
+    regex = spec.get("regex")
+    if regex is None:
+        return {spec["equals"]} if spec.get("equals") else set()
+    core = regex.replace("(?:^|/)", "").lstrip("^").rstrip("$")
+    group = re.fullmatch(r"\(\?:(.*)\)", core)
+    found: set[str] = set()
+    for alternative in _top_level_alternatives(group.group(1) if group else core):
+        literal = re.sub(r"\(\?![^)]*\)\)?", "", alternative)
+        literal = literal.replace("\\.", ".").replace(".+", "x.md").replace(".*", "x.md")
+        literal = literal.replace("[^/]+", "x")
+        literal = re.sub(r"\(\?:([^|)]*)(?:\|[^)]*)?\)\??", r"\1", literal)
+        literal = re.sub(r"[()?\[\]^$\\]", "", literal)
+        stem = literal.rstrip("/")
+        for candidate in (literal, f"pkg/{literal}", f"{stem}/x.md", f"pkg/{stem}/x.md"):
+            if candidate and _path_matches(spec, candidate):
+                found.add(candidate)
+    return found
+
+
+def consistency_checks(pack_doc: dict) -> list[str]:
+    """Rule-to-rule agreement that a builder can silently break."""
+    errors: list[str] = []
+    families = {family["id"]: family for family in pack_doc["families"]}
+    positive = [
+        rule
+        for rule in pack_doc["rules"]
+        if rule.get("enabled", True) and rule.get("disposition") == "positive"
+    ]
+    for rule in positive:
+        family = families[rule["family_id"]]
+        expected = family.get("rollup_family") or family["id"]
+        actual = (rule.get("lineage") or {}).get("rollup_family") or rule["family_id"]
+        if actual != expected:
+            errors.append(f"rule {rule['id']} rolls up to {actual}, its family to {expected}")
+        status = rule["lifecycle"]["status"]
+        if family.get("status") == "retired" and status != "retired":
+            errors.append(f"rule {rule['id']} is {status} in retired family {family['id']}")
+    by_family: dict[str, list[dict]] = defaultdict(list)
+    for rule in positive:
+        if "path" in rule.get("match", {}):
+            by_family[rule["family_id"]].append(rule)
+    reported: set[tuple[str, str]] = set()
+    for rules in by_family.values():
+        for rule in rules:
+            for path in sorted(sample_paths(rule["match"]["path"])):
+                for other in rules:
+                    if other is rule or other["lifecycle"]["status"] == rule["lifecycle"]["status"]:
+                        continue
+                    pair = tuple(sorted((rule["id"], other["id"])))
+                    if pair in reported or not _path_matches(other["match"]["path"], path):
+                        continue
+                    reported.add(pair)
+                    errors.append(
+                        f"{rule['id']} ({rule['lifecycle']['status']}) and {other['id']} "
+                        f"({other['lifecycle']['status']}) both match {path}"
+                    )
     return errors
 
 
@@ -133,6 +236,8 @@ def main() -> int:
     pack_doc = json.loads(args.pack.read_text(encoding="utf-8"))
     previous_doc = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
     errors = static_checks(pack_doc, previous_doc, args.mapping)
+    if str(pack_doc.get("version", "")) >= CONSISTENCY_FROM:
+        errors += consistency_checks(pack_doc)
     for error in errors:
         print(f"FAIL {error}")
     print(f"static checks: {'FAILED' if errors else 'passed'} ({len(errors)} problems)")

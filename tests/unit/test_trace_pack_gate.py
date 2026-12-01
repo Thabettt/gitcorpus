@@ -59,6 +59,8 @@ def test_pack_passes_release_gate(version):
         mapping if mapping.exists() else None,
         require_provenance=version >= PROVENANCE_FROM,
     )
+    if version >= gate.CONSISTENCY_FROM:
+        errors += gate.consistency_checks(packs[version])
     assert errors == []
 
 

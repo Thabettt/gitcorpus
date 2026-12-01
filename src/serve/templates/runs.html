@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Runs · gitcorpus{% endblock %}
+{% block title %}Searches · gitcorpus{% endblock %}
 {% block body %}
 <section class="panel">
   <div class="panel-head">
-    <h1>Run history</h1>
-    <a class="button primary" href="/find">New find</a>
+    <h1>Searches</h1>
+    <a class="button primary" href="/find">New search</a>
   </div>
   <p class="provenance">Each search queries GitHub live and freezes its results here with provenance.</p>
   <form id="run-filters" class="run-filters" action="/runs" method="get">
@@ -78,7 +78,7 @@
   </div>
   {% if runs_error %}
   <div id="runs-error" class="empty-state error-state" role="alert">
-    <p>Run history unavailable</p>
+    <p>Searches unavailable</p>
     <p class="muted">The database did not answer; try again once the service is back.</p>
   </div>
   {% endif %}
@@ -97,11 +97,11 @@
     </p>
   </div>
   {% endif %}
-  <nav id="runs-pagination" class="pagination" aria-label="Run history pages">
+  <nav id="runs-pagination" class="pagination" aria-label="Search pages">
     {% if page > 1 %}
     <a id="runs-page-prev" class="button" href="/runs?page={{ page - 1 }}{{ query_suffix }}">Previous</a>
     {% endif %}
-    <span id="runs-page-status" class="muted" data-page="{{ page }}" data-pages="{{ pages }}">Page {{ page }} of {{ pages }} · {{ total }} runs</span>
+    <span id="runs-page-status" class="muted" data-page="{{ page }}" data-pages="{{ pages }}">Page {{ page }} of {{ pages }} · {{ total }} search{{ '' if total == 1 else 'es' }}</span>
     {% if page < pages %}
     <a id="runs-page-next" class="button" href="/runs?page={{ page + 1 }}{{ query_suffix }}">Next</a>
     {% endif %}
