@@ -515,9 +515,15 @@ fetched the matched file or `.gitignore` from GitHub, and read it:
 | `.pi/` → Pi | 20 | most | `.gitignore` lines next to `.claude/` and `.codex/`, often commented "pi agent local state"; `.pi/` config files. Nothing contradicts Pi |
 | `GEMINI.md` → Gemini family | 15 | most | Gemini CLI context files, many pointing at `AGENTS.md`. The family includes Gemini CLI, so this holds |
 | `.serena/` → Serena | 15 | all | `.gitignore` entries and Serena project files |
+| `codex/` branch → Codex (1,721 single-source repos) | 25 | 5 explicit | PR bodies in Codex's usual style (summary bullets, testing notes), opened under the user's account. Only 5 name Codex, and none carries a task link. Consistent with Codex, but the branch alone can't confirm it |
+| `.cursor/` → Cursor (357 single-source repos) | 20 | 2 configured | 18 are `.gitignore` lines, mostly in boilerplate lists of tool folders (`.claude/ .codex/ .cursor/ .gemini/`) or "IDE configs". Only 2 are real `.cursor/` folders (`rules/`, `mcp.json`) |
 
 So `AGENT.md` and `memory-bank` are not evidence for Amp or Cline. On run 166 they create
-about 142 Amp and 22 Cline cards that have no other support. The other three hold up.
+about 142 Amp and 22 Cline cards that have no other support. `.pi/`, `GEMINI.md` and
+`.serena/` hold up. `codex/` branches are plausible but unconfirmed. Single-source `.cursor/`
+evidence is mostly a `.gitignore` line from a boilerplate list. That makes the `.gitignore`
+question, listed above as out of scope, the largest open precision issue: it decides whether
+such repos count as "currently configured".
 
 Substring matching is not a problem. Only 3 matches anywhere hit a longer file name (e.g.
 `.cursorrules-integration.md`). The `claude*.yml` workflow matches are intended.
