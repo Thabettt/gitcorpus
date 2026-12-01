@@ -4,14 +4,14 @@
 <section class="panel" id="compare-root">
   <div class="panel-head">
     <h1>Compare stacks</h1>
-    <p class="muted">Upload one CSV per stack to compare AI coding agent adoption across language ecosystems. Accepts the “Export for Compare stacks” CSV from a finished detection’s page or any CSV with <code>adoption_label</code> and <code>stack</code> columns.</p>
+    <p class="muted">Upload one CSV per stack to compare AI coding agent adoption across language ecosystems. Accepts the app's "Export for Compare stacks" output or any CSV with <code>agentic_present</code> (has AI signal; the headline adoption rate), plus <code>commit_adoption</code> / <code>adoption_level</code> for intensity, and <code>stack</code>.</p>
   </div>
 
   <!-- Upload zone -->
   <div id="compare-upload-area">
     <div id="compare-dropzone" class="compare-dropzone" role="button" tabindex="0" aria-label="Drop CSV files here or click to browse">
       <p class="compare-dropzone-label">Drop CSV files here or <label for="compare-file-input" class="compare-browse-link">browse</label></p>
-      <p class="muted compare-dropzone-hint">Each file = one stack. Files need <code>adoption_label</code> (or <code>adoption_level</code>) and optionally <code>stack</code>, <code>country</code>, <code>agents_found</code>, <code>created_at</code>, <code>stars</code>, <code>commit_ratio</code>.</p>
+      <p class="muted compare-dropzone-hint">Each file = one stack. Files need <code>commit_adoption</code> (or <code>adoption_level</code>) and optionally <code>stack</code>, <code>country</code>, <code>agents_found</code>, <code>created_at</code>, <code>stars</code>, <code>commit_ratio</code>.</p>
       <input id="compare-file-input" type="file" accept=".csv" multiple hidden>
     </div>
 
@@ -20,6 +20,10 @@
         <thead><tr><th>File</th><th>Stack label</th><th>Repos</th><th>Adopted</th><th>Rate</th><th></th></tr></thead>
         <tbody id="compare-stacks-tbody"></tbody>
       </table>
+      <div class="compare-stacks-actions">
+        <button id="compare-clear-all" class="button ghost" type="button">Clear all</button>
+        <span class="compare-stacks-note">Uploads are saved in this browser and restored on return.</span>
+      </div>
     </div>
   </div>
 
@@ -27,8 +31,12 @@
   <div id="compare-dashboard" hidden>
     <div class="compare-layout">
 
-      <!-- Sidebar filters -->
+      <!-- Sidebar filters (hover edge to open; click handle to pin) -->
       <aside class="compare-sidebar" id="compare-sidebar" aria-label="Filters"></aside>
+      <button class="compare-sidebar-edge" id="compare-sidebar-edge" type="button"
+              aria-label="Filters — hover to peek, click to pin" title="Filters — hover to open, click to pin">
+        <span class="compare-sidebar-edge-glyph" aria-hidden="true">›</span>
+      </button>
 
       <!-- Main content -->
       <div class="compare-main">
@@ -51,15 +59,9 @@
         <!-- ── Tab 1: Overview ───────────────────────────────────────────── -->
         <div id="tab-overview" class="compare-tab-panel">
           <div id="compare-kpi-grid" class="compare-kpi-grid"></div>
-          <div class="compare-chart-grid">
-            <div class="compare-chart-card">
-              <h3>Adoption Rate by Stack <span class="muted" style="font-weight:400;font-size:.8rem">(95% Wilson CI)</span></h3>
-              <div class="compare-chart-wrap"><canvas id="chart-adoption-bars"></canvas></div>
-            </div>
-            <div class="compare-chart-card">
-              <h3>Adoption Mix by Depth <span class="muted" style="font-weight:400;font-size:.8rem">(pervasive · consistent · limited · none)</span></h3>
-              <div class="compare-chart-wrap"><canvas id="chart-adoption-split"></canvas></div>
-            </div>
+          <div class="compare-chart-card compare-chart-full">
+            <h3>Adoption Rate by Stack <span class="muted" style="font-weight:400;font-size:.8rem">(share of repos with any AI signal — <code>agentic_present</code>, 95% Wilson CI)</span></h3>
+            <div class="compare-chart-wrap"><canvas id="chart-adoption-bars"></canvas></div>
           </div>
           <div class="compare-chart-grid" style="margin-top:1.5rem">
             <div class="compare-chart-card">
@@ -75,9 +77,15 @@
           </div>
           <div id="compare-summary-table-wrap" style="margin-top:1.5rem;overflow-x:auto">
             <table class="data-table" id="compare-summary-table">
-              <thead><tr><th>Stack</th><th>Repos</th><th>Adopted</th><th>Agentic</th><th>Pervasive</th><th>Rate</th><th>95% CI Low</th><th>95% CI High</th></tr></thead>
+              <thead><tr><th>Stack</th><th>Repos</th><th>AI-signal present</th><th>Commit-level agentic</th><th>Pervasive</th><th>Rate</th><th>95% CI Low</th><th>95% CI High</th></tr></thead>
               <tbody id="compare-summary-tbody"></tbody>
             </table>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>AGENTS.md Exclusion Impact <span class="muted" style="font-weight:400;font-size:.8rem">(current rate vs. rate if AGENTS.md-only repos were included)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Agentic detection excludes repos whose only AI signal is a shared <code>AGENTS.md</code> / Generic marker (no named agent). This chart shows the current <code>agentic_present</code> rate (dark) and the extra repos (light) that would be added back if those were counted. Values come from the <code>agents_md_only</code> column in the integrated CSV.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-agents-md-exclusion"></canvas></div>
+            <div id="chart-agents-md-exclusion-table" style="margin-top:.75rem;font-size:.85rem"></div>
           </div>
         </div>
 
@@ -94,13 +102,14 @@
             <div class="compare-chart-wrap"><canvas id="chart-agent-concentration"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Primary Agent Market Share <span class="muted" style="font-weight:400;font-size:.8rem">(per stack)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Dominant agent per repo (strongest evidence trail).</p>
-            <div id="compare-primary-agent-stacks"></div>
+            <h3>Primary Agent Market Share <span class="muted" style="font-weight:400;font-size:.8rem">(stacks grouped)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Dominant agent per repo (strongest evidence trail). Bars for each stack sit side-by-side so the corpus-size gap is obvious.</p>
+            <div class="compare-chart-wrap" style="height:460px"><canvas id="chart-primary-agent-combined"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Top Agents per Stack</h3>
-            <div id="compare-agents-top-stacks"></div>
+            <h3>Top Agents <span class="muted" style="font-weight:400;font-size:.8rem">(stacks grouped)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Top agent families by union across stacks; side-by-side bars make the corpus gap visually honest.</p>
+            <div class="compare-chart-wrap" style="height:460px"><canvas id="chart-agents-top-combined"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Tool Loyalty <span class="muted" style="font-weight:400;font-size:.8rem">(agentic repos split by # of agent families ever seen)</span></h3>
@@ -127,17 +136,70 @@
             <div id="compare-commit-density-hist-stacks"></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Median AI Commit Density per Agent</h3>
-            <div id="compare-density-by-agent-stacks"></div>
+            <h3>Median AI Commit Density per Agent <span class="muted" style="font-weight:400;font-size:.8rem">(stacks grouped)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Median AI-commit ratio for each top agent family, bars grouped by stack side-by-side.</p>
+            <div class="compare-chart-wrap" style="height:460px"><canvas id="chart-density-by-agent-combined"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption Depth per Agent <span class="muted" style="font-weight:400;font-size:.8rem">(stacks grouped — which agents drive deep use, not just presence)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each top agent, the share of repos touching it that reach <strong>Consistent</strong> or <strong>Pervasive</strong> adoption. A high bar = the agent tends to stick; a low bar = the agent appears but doesn't deepen. Requires at least 20 repos per (agent × stack); below that, the bar is hidden.</p>
+            <div class="compare-chart-wrap" style="height:460px"><canvas id="chart-adoption-per-agent"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Paid vs Free Tool Mix <span class="muted" style="font-weight:400;font-size:.8rem">(adopted repos only, by primary agent)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, the share of adopted repos whose primary agent falls into each pricing bucket. <strong>Free</strong> = C0–C2 (local models, free tiers, OSS/student). <strong>Metered</strong> = C3 (pay-per-token, no subscription). <strong>Paid-Sub</strong> = C4–C5 (subscription or enterprise). <strong>Unclassified</strong> = agent not in the codebook or primary agent missing.</p>
+            <div class="compare-chart-wrap" style="height:320px"><canvas id="chart-paid-vs-free"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Agent Families Treemap <span class="muted" style="font-weight:400;font-size:.8rem">(every agent the detector recognized in this corpus)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Each tile = one agent family. Tile area = number of repos touching it across all three stacks. Color = pricing category from the codebook. Hover for counts.</p>
+            <div class="compare-chart-wrap" style="height:520px"><canvas id="chart-agent-families-treemap"></canvas></div>
           </div>
         </div>
 
         <!-- ── Tab 3: Geography ──────────────────────────────────────────── -->
         <div id="tab-geography" class="compare-tab-panel" hidden>
           <div class="compare-chart-card compare-chart-full">
-            <h3>Country Resolution — per Stack <span class="muted" style="font-weight:400;font-size:.8rem">(how many owner locations we could parse, and at what confidence)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>geo_confidence</code>. "Unresolved" = the owner's location field was missing or unparseable. Vocabularies differ by stack (Go: high/medium/low · JS/TS: name/region/weak).</p>
-            <div id="compare-country-resolution-stacks"></div>
+            <h3>World Map — Adoption Rate <span class="muted" style="font-weight:400;font-size:.8rem">(choropleth, one stack at a time)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Country color = share of that country's resolved repos that are agentic. Grey = country not present in corpus (or fewer than the min repos). Switch the stack via the dropdown.</p>
+            <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin:.25rem 0 .75rem">
+              <label for="worldmap-stack" style="font-size:.85rem">Stack:</label>
+              <select id="worldmap-stack" style="padding:.3rem .5rem;font-size:.85rem"></select>
+              <label for="worldmap-min" style="font-size:.85rem;margin-left:.5rem">Min repos:</label>
+              <input id="worldmap-min" type="number" min="1" value="10" style="width:60px;padding:.25rem;font-size:.85rem" />
+              <span id="worldmap-stats" class="muted" style="font-size:.8rem;margin-left:auto"></span>
+            </div>
+            <div class="compare-chart-wrap" style="height:520px"><canvas id="chart-world-map"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Country Resolution <span class="muted" style="font-weight:400;font-size:.8rem">(stacks grouped — how many owner locations we could parse, and at what confidence)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>geo_confidence</code>. "Unresolved" = the owner's location field was missing or unparseable. Vocabularies differ by stack (Go: high/medium/low · JS/TS: name/region/weak). Grouped bars reveal the raw corpus gap; use % to normalize.</p>
+            <div class="compare-chart-wrap" style="height:420px"><canvas id="chart-country-resolution-combined"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Country Location Transparency <span class="muted" style="font-weight:400;font-size:.8rem">(share of owners who openly declared their location — strong signal — per country)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each resolved country, the stacked bar shows the split of its owners by how directly they revealed their location:
+              <strong>strong</strong> (flag, country name, ISO code, or a city unique to one country) → openly declared;
+              <strong>medium</strong> (only a region/subdivision name);
+              <strong>weak</strong> (no profile location — inferred from blog ccTLD or timezone).
+              Countries are ranked by the strong share. Minimum 30 owners per country.</p>
+            <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin:.25rem 0 .75rem">
+              <label for="country-transp-stack" style="font-size:.85rem">Stack:</label>
+              <select id="country-transp-stack" style="padding:.3rem .5rem;font-size:.85rem"></select>
+              <span id="country-transp-stats" class="muted" style="font-size:.8rem;margin-left:auto"></span>
+            </div>
+            <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-country-transparency"></canvas></div>
+            <p class="muted" style="margin:.5rem 0 0;font-size:.8rem">Caveat: this only ranks <em>resolved</em> countries. Owners whose location is entirely hidden can't be attributed to any country at all — they vanish from this view.</p>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Top 5 Countries — Strong Location Share <span class="muted" style="font-weight:400;font-size:.8rem">(countries where owners most openly declare location)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Vertical bars show the top 5 countries ranked by <strong>strong</strong> location share — the % of resolved owners who openly declared their country (flag, country name, ISO code, or unambiguous city). Minimum 30 owners per country. Switch the stack via the dropdown; "All stacks" pools owners across Go, Rust, and JS/TS.</p>
+            <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin:.25rem 0 .75rem">
+              <label for="country-top5-stack" style="font-size:.85rem">Stack:</label>
+              <select id="country-top5-stack" style="padding:.3rem .5rem;font-size:.85rem"></select>
+              <span id="country-top5-stats" class="muted" style="font-size:.8rem;margin-left:auto"></span>
+            </div>
+            <div class="compare-chart-wrap"><canvas id="chart-country-top5-strong"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Adoption Rate by World Region</h3>
@@ -149,10 +211,12 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Adoption by Country Income Group (World Bank 2024)</h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Bars are hidden when a stack × income bucket has fewer than 30 repos. This prevents tiny cohorts (e.g. Go/Low-income had n=9 — Ethiopia 6, Uganda 2, Syria 1) from reading as meaningful adoption rates. Hover a missing bar to see its suppressed sample size.</p>
             <div class="compare-chart-wrap"><canvas id="chart-income-group"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Adoption Rate &amp; Tool Pricing by Income Group — per Stack</h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Same 30-repo floor per bucket. Adoption bars, Paid %, and Free % lines are each suppressed when their respective sample falls below the floor.</p>
             <div id="compare-pricing-income-stacks"></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -203,7 +267,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Signal Recency per Stack <span class="muted" style="font-weight:400;font-size:.8rem">(agentic repos, days since first signal)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">How recently the first AI signal was observed. Short buckets = active/ongoing adoption; long buckets = older adoption stabilising.</p>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">How recently the first AI signal was observed. Short buckets = active/ongoing adoption; long buckets = older adoption stabilising. <strong>Note:</strong> this is a snapshot — "days ago" is measured against the CSV build date (2026-11-27). Every repo only ages rightward over time, so the short buckets only stay populated if the detection pipeline keeps re-scanning to pick up fresh first signals. Without new scans, all repos eventually drift into <code>180d+</code>. The <code>≤7d</code> bucket is currently empty because the most recent scan already predates the snapshot by ~10 days.</p>
             <div class="compare-chart-wrap"><canvas id="chart-adoption-timing"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -219,6 +283,11 @@
             <h3>Cumulative Agentic Repos per Stack</h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Running total of agentic repos. Steeper curve = faster accumulation.</p>
             <div class="compare-chart-wrap"><canvas id="chart-cumulative-adopters"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Age-Delay Distribution <span class="muted" style="font-weight:400;font-size:.8rem">(how long after a repo was born did AI arrive?)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, agentic repos binned by the gap between their oldest scanned commit and their first AI signal. Grouped bars = % of each stack's agentic repos per bin, so corpus-size doesn't dominate. Complements Greenfield vs Retrofit (which uses coarser named buckets).</p>
+            <div class="compare-chart-wrap" style="height:360px"><canvas id="chart-age-delay-hist"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Greenfield vs Retrofit <span class="muted" style="font-weight:400;font-size:.8rem">(gap: oldest scanned commit → first AI signal)</span></h3>
@@ -278,18 +347,25 @@
             <div class="compare-chart-card">
               <h3>Evidence Semantics Coverage</h3>
               <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Which signals are detected: config files, commit authorship, runtime activity.</p>
+              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.8rem;font-style:italic">Go was scanned with an earlier detector build (run detect-3) that tagged activity-eligible evidence only as <code>authorship</code>. Later builds (detect-4 for JS/TS, detect-166 for Rust) added the <code>activity</code> tag, so Go's Activity bar is empty by design, not missing data.</p>
               <div class="compare-chart-wrap"><canvas id="chart-semantics-coverage"></canvas></div>
             </div>
             <div class="compare-chart-card">
               <h3>History Scan Quality</h3>
               <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Repos binned by <code>history_coverage</code>: how much of each repo was in scan scope.</p>
+              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.8rem;font-style:italic">Go's run (detect-3) computed the raw commit-window inputs but didn't yet emit the derived <code>history_coverage</code> / <code>history_complete</code> columns. The Rust (detect-166) and JS/TS (detect-4) builds added those outputs, which is why Go is absent here.</p>
               <div class="compare-chart-wrap"><canvas id="chart-history-coverage"></canvas></div>
             </div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Adoption Rate by Framework — per Stack</h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>framework_hints</code> (pipe-delimited labels inferred from repo names). Only frameworks with ≥5 repos shown; a repo can appear in multiple rows.</p>
+            <h3>Adoption Rate by Framework — per Stack <span class="muted" style="font-weight:400;font-size:.8rem">(top 18 frameworks by repo count, n ≥ 100)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>frameworks</code> (pipe/semicolon-delimited, from parsed <code>package.json</code>). Shows the 18 largest frameworks in this stack, each with ≥100 repos (n hidden below that to suppress noise). A repo can appear under multiple frameworks (e.g. React + Next.js). The dashed vertical line is the stack's overall adoption rate — frameworks to the right are above average, to the left are below. JS/TS only.</p>
             <div id="compare-ecosystem-stacks"></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Framework Adoption vs Sample Size <span class="muted" style="font-weight:400;font-size:.8rem">(dot plot — dot size = repo count)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Same data as above but visualised so sample size is explicit. X-axis = adoption rate; each dot's area ∝ repo count. Bigger dots = more trustworthy rates. The dashed vertical line is the stack's overall adoption rate. JS/TS only.</p>
+            <div id="compare-framework-dotplot-stacks"></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Agent Market Share Over Time (Top 7 Agents)</h3>
@@ -333,13 +409,15 @@
 
   <div id="compare-empty" class="empty-state" hidden>
     <p>No plottable data</p>
-    <p class="muted">Make sure your CSVs have <code>adoption_label</code> (agentic/none) or <code>adoption_level</code> columns.</p>
+    <p class="muted">Make sure your CSVs have <code>commit_adoption</code> (agentic/none) or <code>adoption_level</code> columns.</p>
   </div>
 </section>
 
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-<script src="/static/compare.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
+<script src="/static/compare.js?v=perf34"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -363,23 +441,83 @@
 
 /* ── Layout ───────────────────────────────────────────────────────────────── */
 .compare-layout {
-  display: flex;
-  gap: 1.5rem;
-  align-items: flex-start;
+  display: block;
   margin-top: 1.5rem;
 }
-.compare-sidebar {
-  width: 240px;
-  flex-shrink: 0;
-  position: sticky;
-  top: 1rem;
-  max-height: calc(100vh - 2rem);
-  overflow-y: auto;
+.compare-main { width: 100%; min-width: 0; }
+
+/* Collapsing sidebar: hidden off-screen; opens on hover of edge/sidebar; click edge to pin. */
+.compare-sidebar-edge {
+  position: fixed;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 90px;
+  padding: 0;
+  border: 1px solid var(--gc-border, #e2dbc6);
+  border-left: none;
+  border-radius: 0 6px 6px 0;
+  background: var(--gc-surface, #fffdf8);
+  color: var(--gc-text, #201d16);
+  cursor: pointer;
+  z-index: 49;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 2px 0 8px rgba(0,0,0,.06);
+  transition: left .18s ease, transform .18s ease;
 }
-.compare-main { flex: 1; min-width: 0; }
+.compare-sidebar-edge-glyph {
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 1;
+  transition: transform .18s ease;
+}
+.compare-sidebar {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  width: 260px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: .75rem 1rem;
+  background: var(--gc-surface, #fffdf8);
+  border: 1px solid var(--gc-border, #e2dbc6);
+  border-left: none;
+  border-radius: 0 8px 8px 0;
+  box-shadow: 4px 0 14px rgba(0,0,0,.08);
+  transform: translateX(-100%);
+  transition: transform .18s ease;
+  z-index: 50;
+}
+.compare-sidebar.is-open,
+.compare-sidebar.is-pinned {
+  transform: translateX(0);
+}
+/* Shift the edge handle to the sidebar's right edge when open. */
+.compare-sidebar.is-open ~ .compare-sidebar-edge,
+.compare-sidebar.is-pinned ~ .compare-sidebar-edge {
+  left: 260px;
+}
+.compare-sidebar.is-open ~ .compare-sidebar-edge .compare-sidebar-edge-glyph,
+.compare-sidebar.is-pinned ~ .compare-sidebar-edge .compare-sidebar-edge-glyph {
+  transform: rotate(180deg);
+}
+.compare-sidebar-edge:focus-visible { outline: 2px solid var(--gc-accent, #1d3557); outline-offset: 2px; }
+
 @media (max-width: 860px) {
-  .compare-layout    { flex-direction: column; }
-  .compare-sidebar   { width: 100%; position: static; max-height: none; }
+  .compare-sidebar-edge { display: none; }
+  .compare-sidebar {
+    position: static;
+    transform: none;
+    width: 100%;
+    max-height: none;
+    box-shadow: none;
+    border: 1px solid var(--gc-border, #e2dbc6);
+    border-radius: var(--gc-radius, 6px);
+    margin-bottom: 1rem;
+  }
 }
 
 /* ── Sidebar filters ──────────────────────────────────────────────────────── */
@@ -540,6 +678,38 @@
   border-color: var(--gc-accent, #1d3557);
 }
 .compare-norm-btn:active { transform: translateY(1px); }
+
+.compare-denom-btn {
+  margin-left: .25rem;
+  height: 26px;
+  padding: 0 .55rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  color: var(--gc-muted, #6d6554);
+  cursor: pointer;
+  opacity: .5;
+  font: 600 10.5px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: .02em;
+  transition: opacity .15s ease, color .15s ease, background .15s ease, border-color .15s ease, transform .15s ease;
+}
+.compare-chart-card:hover .compare-denom-btn { opacity: 1; }
+.compare-denom-btn:hover,
+.compare-denom-btn:focus-visible {
+  opacity: 1;
+  color: var(--gc-accent, #1d3557);
+  background: color-mix(in srgb, var(--gc-accent, #1d3557) 10%, transparent);
+  border-color: color-mix(in srgb, var(--gc-accent, #1d3557) 30%, transparent);
+  outline: none;
+}
+.compare-denom-btn.active {
+  opacity: 1;
+  color: #fff;
+  background: var(--gc-accent, #1d3557);
+  border-color: var(--gc-accent, #1d3557);
+}
+.compare-denom-btn:active { transform: translateY(1px); }
 
 .compare-info-btn {
   margin-left: .25rem;
@@ -737,6 +907,8 @@
 
 /* ── Stack table ──────────────────────────────────────────────────────────── */
 .compare-stacks        { margin-bottom: 1.5rem; }
+.compare-stacks-actions { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
+.compare-stacks-note   { color: var(--gc-muted); font-size: .8rem; }
 .compare-label-input   { padding: .25rem .5rem; font-size: .85rem; width: 160px; }
 .compare-stack-dot {
   display: inline-block;

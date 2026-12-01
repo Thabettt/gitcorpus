@@ -29,6 +29,10 @@ geo-benchmarks/
 stacks_data/
 docs/thesis/
 temp/
+temp/chineese_insights/
+integrated_datasets/docs/
+bachelor_thesis/
+scripts_and_data/
 
 # Local corpus exports (operator data, never committed)
 repos_rust.csv
