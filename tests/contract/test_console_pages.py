@@ -5,19 +5,34 @@ from pathlib import Path
 
 import pytest
 from alembic import command
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from lib.gh_client import API_VERSION
 from serve.app import create_app
+from serve.compare import register_compare
 from serve.executor import RunPayload, RunPayloadItem, create_run, execute_run
 from serve.pages import CSRF_COOKIE
 
 FILTER_A = {"gitcorpus_filter": 1, "q": "language:rust"}
 FILTER_B = {"gitcorpus_filter": 1, "q": "language:go"}
 HTML = {"Accept": "text/html"}
-SHORTCUTS = ("g-h", "g-f", "g-r", "g-l", "j", "k", "enter", "escape", "question")
+SHORTCUTS = (
+    "g-h",
+    "g-n",
+    "g-s",
+    "g-c",
+    "g-l",
+    "g-d",
+    "g-a",
+    "j",
+    "k",
+    "enter",
+    "escape",
+    "question",
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -189,7 +204,7 @@ def test_library_page_shows_last_run_time(client: TestClient, clean: Engine):
         )
 
     html = client.get("/filters", headers=HTML).text
-    row = row_html(html, f'saved-filter-{created["id"]}')
+    row = row_html(html, f"saved-filter-{created['id']}")
 
     assert f'data-filter-hash="{created["filter_hash"]}"' in row
     assert 'data-no-run="true"' not in row
@@ -243,7 +258,7 @@ def test_library_rename_form_redirects_and_persists(client: TestClient):
     token = csrf_token(client)
 
     response = client.post(
-        f'/filters/{created["id"]}/rename', data={"csrf": token, "name": "after"}
+        f"/filters/{created['id']}/rename", data={"csrf": token, "name": "after"}
     )
 
     assert response.status_code == 303
@@ -257,10 +272,10 @@ def test_library_rename_form_requires_csrf_and_reports_conflicts(client: TestCli
     client.post("/filters", json={"name": "second", "spec": FILTER_B})
     token = client.cookies.get(CSRF_COOKIE)
 
-    missing = client.post(f'/filters/{first["id"]}/rename', data={"name": "third"})
+    missing = client.post(f"/filters/{first['id']}/rename", data={"name": "third"})
     assert missing.status_code == 403
 
-    conflict = client.post(f'/filters/{first["id"]}/rename', data={"csrf": token, "name": "second"})
+    conflict = client.post(f"/filters/{first['id']}/rename", data={"csrf": token, "name": "second"})
     assert conflict.status_code == 409
     assert 'id="library-error"' in conflict.text
     assert [item["name"] for item in client.get("/filters").json()["filters"]] == [
@@ -273,11 +288,11 @@ def test_library_delete_form_redirects_and_requires_csrf(client: TestClient):
     created = client.post("/filters", json={"name": "gone", "spec": FILTER_A}).json()
     token = client.cookies.get(CSRF_COOKIE)
 
-    missing = client.post(f'/filters/{created["id"]}/delete', data={"other": "x"})
+    missing = client.post(f"/filters/{created['id']}/delete", data={"other": "x"})
     assert missing.status_code == 403
     assert len(client.get("/filters").json()["filters"]) == 1
 
-    deleted = client.post(f'/filters/{created["id"]}/delete', data={"csrf": token})
+    deleted = client.post(f"/filters/{created['id']}/delete", data={"csrf": token})
     assert deleted.status_code == 303
     assert deleted.headers["location"] == "/filters"
     assert 'id="library-empty"' in client.get("/filters", headers=HTML).text
@@ -760,3 +775,24 @@ def test_detect_entry_links_open_the_detection_page(client: TestClient, clean: E
     assert response.status_code == 200
     assert "Detection #" in response.text
     assert "Search #" not in response.text.split("<main", 1)[-1].split("</main>", 1)[0]
+
+
+def test_register_compare_adds_only_the_compare_page():
+    application = FastAPI()
+    before = {route.path for route in application.routes}
+    register_compare(application)
+    added = [route for route in application.routes if route.path not in before]
+    assert [(route.path, sorted(route.methods)) for route in added] == [("/compare", ["GET"])]
+
+
+def test_compare_page_renders_the_upload_area_and_explains_the_csv(client: TestClient):
+    response = client.get("/compare")
+    assert response.status_code == 200
+    html = response.text
+    assert "<title>Compare stacks · gitcorpus</title>" in html
+    assert "<h1>Compare stacks</h1>" in html
+    assert 'href="/compare" aria-current="page"' in html
+    assert 'id="compare-dropzone"' in html
+    assert 'id="compare-file-input"' in html
+    assert "Export for Compare stacks" in html
+    assert 'src="/static/compare.js"' in html

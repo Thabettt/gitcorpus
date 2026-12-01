@@ -172,7 +172,15 @@ def test_csrf_error_page_helper_explains_the_timeout():
 def test_nav_uses_plain_names(clean, tmp_path, monkeypatch):
     client = healthy_client(clean, tmp_path, monkeypatch)
     body = client.get("/").text
-    for label in ("Searches", "Corpora", "Detections", "Library", "System"):
+    for label in (
+        "Searches",
+        "Corpora",
+        "Library",
+        "Detections",
+        "Analysis",
+        "Compare stacks",
+        "System",
+    ):
         assert f">{label}<" in body
 
 
@@ -187,3 +195,19 @@ def test_nav_marks_the_current_section(clean, tmp_path, monkeypatch):
     client = healthy_client(clean, tmp_path, monkeypatch)
     body = client.get("/runs").text
     assert 'href="/runs" aria-current="page"' in body
+
+
+def test_nav_groups_the_workflow_and_marks_new_search(clean, tmp_path, monkeypatch):
+    client = healthy_client(clean, tmp_path, monkeypatch)
+    home = client.get("/").text
+    nav = home[home.index('id="main-nav"') : home.index("</nav>")]
+    collect = nav.index(">Collect<")
+    study = nav.index(">Study<")
+    assert collect < nav.index(">Searches<") < nav.index(">Library<") < study
+    assert study < nav.index(">Detections<") < nav.index(">Compare stacks<")
+    assert 'id="nav-toggle"' in home and 'aria-controls="main-nav"' in home
+    assert 'href="/" title="Home" aria-current="page"' in home
+    find = client.get("/find").text
+    assert 'href="/find" aria-current="page"' in find
+    settings = client.get("/settings").text
+    assert 'href="/system" aria-current="page"' in settings

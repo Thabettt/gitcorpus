@@ -86,7 +86,7 @@ def make_client(engine):
         create_app(
             engine=engine,
             runner_factory=runner_factory,
-            detect_runner_factory=lambda _engine: (lambda run_id, spec: None),
+            detect_runner_factory=lambda _engine: lambda run_id, spec: None,
             runs_root="runs",
             clone_root="clones",
             redis_ping=lambda: True,
@@ -960,7 +960,12 @@ def test_detect_export_forms_offer_csv_and_json(clean):
     assert response.status_code == 200
     text = response.text
     assert f'<form method="get" action="/runs/{detect_id}/export" class="export-group">' in text
-    assert text.count('class="export-group"') == 2
+    # Evidence, repos, and the per-stack CSV for the Compare stacks page.
+    assert text.count('class="export-group"') == 3
+    assert '<input type="hidden" name="format" value="comparison">' in text
+    assert 'name="stack"' in text
+    assert 'id="detection-export-comparison">Export for Compare stacks</button>' in text
+    assert '<a href="/compare">Compare stacks</a> tab' in text
     assert 'id="detection-export-evidence-format"' in text
     assert '<option value="detections">CSV — one row per evidence item</option>' in text
     assert '<option value="detections-json">JSON — one object per evidence item</option>' in text

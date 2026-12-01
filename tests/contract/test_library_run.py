@@ -199,7 +199,7 @@ def test_library_row_shows_plain_sentence_and_explains_run_now(clean: Engine, tm
 
     expected_sentence = describe_spec(parse_filter_spec(RICH_SPEC))
     assert expected_sentence in row
-    assert "recipe" in body
+    assert "removes the saved filter only" in body
     assert "Run now" in body
     assert "Searches and Corpora are untouched" in body
     assert f'href="/find?filter={filter_id}"' in row

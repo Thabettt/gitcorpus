@@ -221,6 +221,18 @@
     return true;
   }
 
+  var GO_TO = {
+    h: "/",
+    n: "/find",
+    f: "/find",
+    s: "/runs",
+    r: "/runs",
+    c: "/corpora",
+    l: "/filters",
+    d: "/detections",
+    a: "/analysis"
+  };
+
   var pendingG = false;
   var pendingTimer = null;
 
@@ -257,18 +269,11 @@
     }
     if (pendingG) {
       clearPendingG();
-      if (event.key === "h") {
+      // f and r are kept as aliases for the old Find / Runs names.
+      var target = GO_TO[event.key];
+      if (target) {
         event.preventDefault();
-        window.location.assign("/");
-      } else if (event.key === "f") {
-        event.preventDefault();
-        window.location.assign("/find");
-      } else if (event.key === "r") {
-        event.preventDefault();
-        window.location.assign("/runs");
-      } else if (event.key === "l") {
-        event.preventDefault();
-        window.location.assign("/filters");
+        window.location.assign(target);
       }
       return;
     }
@@ -559,7 +564,30 @@
       });
   }
 
+  function initNavToggle() {
+    var button = document.getElementById("nav-toggle");
+    var nav = document.getElementById("main-nav");
+    if (!button || !nav) {
+      return;
+    }
+    function setOpen(open) {
+      nav.classList.toggle("is-open", open);
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      button.textContent = open ? "Close" : "Menu";
+    }
+    button.addEventListener("click", function () {
+      setOpen(!nav.classList.contains("is-open"));
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && nav.classList.contains("is-open")) {
+        setOpen(false);
+        button.focus();
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
+    initNavToggle();
     var toggle = document.getElementById("theme-toggle");
     syncToggle(toggle);
     if (toggle) {
