@@ -188,14 +188,14 @@
       <form method="get" action="/runs/{{ run.id }}/export" class="export-group" id="detection-cross-stack-form">
         <input type="hidden" name="format" value="comparison">
         <input class="field-input" type="text" name="stack" id="detection-cross-stack-input" placeholder="Stack name (e.g. Python)" aria-label="Stack name for cross-stack dataset">
-        <button class="button" type="submit" id="detection-export-comparison">Export for Cross Stack</button>
-        <button class="button" type="button" id="detection-open-comparison">Open in Cross Stack</button>
+        <button class="button" type="submit" id="detection-export-comparison">Export for Compare stacks</button>
+        <button class="button" type="button" id="detection-open-comparison">Open in Compare stacks</button>
         <span class="muted" id="detection-open-comparison-status" aria-live="polite"></span>
         <details class="info-pop">
-          <summary aria-label="What the cross-stack export contains">i</summary>
+          <summary aria-label="What the compare-stacks export contains">i</summary>
           <div class="info-pop-body">
-            <p>Produces the full integrated dataset (56 columns, same schema as <code>/integrated_datasets/</code>). Either download the CSV, or click <b>Open in Cross Stack</b> to send it straight into the Cross Stack dashboard without re-uploading.</p>
-            <p>The Cross Stack dashboard remembers datasets in this browser, so you can return to it any time without re-opening.</p>
+            <p>Produces the full integrated dataset (56 columns, same schema as <code>/integrated_datasets/</code>). Either download the CSV, or click <b>Open in Compare stacks</b> to send it straight into the Compare stacks dashboard without re-uploading.</p>
+            <p>The Compare stacks dashboard remembers datasets in this browser, so you can return to it any time without re-opening.</p>
           </div>
         </details>
       </form>

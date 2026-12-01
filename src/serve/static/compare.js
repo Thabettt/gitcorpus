@@ -1,4 +1,4 @@
-/* compare.js — Cross Stack Comparison Dashboard
+/* compare.js — Compare stacks Dashboard
  * Full client-side implementation of all charts from shared_viz_tool/app.py
  * Requires: Chart.js 4, PapaParse 5
  */
@@ -295,7 +295,7 @@ async function hydrateStacks() {
       stacks.push({ filename: s.filename, label: s.label, rows: s.rows, enriched: s.rows.map(enrichRow) });
     }
   }
-  // Consume a one-shot "pending" upload (from Open in Cross-Stack)
+  // Consume a one-shot "pending" upload (from Open in Compare stacks)
   const pending = await idbGetKey("pending");
   if (pending && pending.csvText) {
     const rows = await new Promise((res) => {
@@ -4806,12 +4806,12 @@ function buildExportHTML(images, forPrint) {
   const img = (id, alt) => images[id] ? `<img src="${images[id]}" alt="${alt}" style="width:100%;height:auto;display:block;">` : `<p style="color:#888;font-style:italic">No data for ${alt}</p>`;
   const allIds = Object.keys(images);
   let cards = allIds.map(id => `<div style="border:1px solid #ccc;border-radius:6px;padding:1rem;margin-bottom:1.5rem;background:#fff;page-break-inside:avoid"><h3 style="margin:0 0 .5rem;font-size:.95rem">${id.replace(/chart-|compare-|_/g," ")}</h3>${img(id, id)}</div>`).join("");
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Cross Stack Comparison</title>
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Compare stacks</title>
 <style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:2rem;background:#f7f4ec;color:#201d16;font-size:14px}h1{color:#1d3557;margin:0}h2{color:#1d3557;border-bottom:1px solid #ccc;padding-bottom:.4rem}.export-table{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.85rem}.export-table th{background:#1d3557;color:#fff;padding:.5rem}.export-table td{padding:.4rem .6rem;border-bottom:1px solid #ccc}.header{display:flex;justify-content:space-between;margin-bottom:2rem;padding-bottom:1rem;border-bottom:2px solid #1d3557}${forPrint ? "@page{size:A3 landscape;margin:15mm}@media print{body{padding:0;background:#fff}}" : ""}</style></head><body>
-<div class="header"><div><h1>Cross Stack Comparison</h1><p style="margin:.25rem 0 0;color:#666">Stacks: ${stacks.map(s => s.label).join(", ")}</p></div><div style="color:#666;font-size:.85rem">${now}</div></div>
+<div class="header"><div><h1>Compare stacks</h1><p style="margin:.25rem 0 0;color:#666">Stacks: ${stacks.map(s => s.label).join(", ")}</p></div><div style="color:#666;font-size:.85rem">${now}</div></div>
 <h2>Summary</h2>${summaryTableHTML()}
 <h2>Charts</h2>${cards}
-<div style="margin-top:3rem;padding-top:1rem;border-top:1px solid #ccc;color:#888;font-size:.8rem;display:flex;justify-content:space-between"><span>gitcorpus · Cross Stack Comparison</span><span>${now}</span></div>
+<div style="margin-top:3rem;padding-top:1rem;border-top:1px solid #ccc;color:#888;font-size:.8rem;display:flex;justify-content:space-between"><span>gitcorpus · Compare stacks</span><span>${now}</span></div>
 </body></html>`;
 }
 
