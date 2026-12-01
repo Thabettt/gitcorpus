@@ -59,6 +59,8 @@ INTEGRATED_CSV_HEADER = [
     "agentic_present",
     "commit_adoption",
     "adoption_level",
+    "agents_md_marker",
+    "agents_md_only",
     "agents_found",
     "current_agents",
     "configured_agents",
@@ -86,7 +88,6 @@ INTEGRATED_CSV_HEADER = [
     "first_signal_at",
     "created_at",
     "oldest_scanned_commit_at",
-    "last_signal_at",
     "repo_created_at",
     "pushed_at",
     "first_signal_month",
@@ -733,7 +734,11 @@ def _integrated_row_cells(row, stack_label: str, now: datetime) -> list:
 
     adoption_level = (document.get("adoption_level") or "none").strip().lower() or "none"
     commit_adoption = "agentic" if adoption_level in _AGENTIC_LEVELS else "none"
-    agentic_present = "true" if bool(document.get("agents") or []) else "false"
+    has_named_agent = bool(document.get("agents") or [])
+    agentic_present = "true" if has_named_agent else "false"
+    has_generic_marker = bool(document.get("generic_markers") or [])
+    agents_md_marker = "true" if has_generic_marker else "false"
+    agents_md_only = "true" if (has_generic_marker and not has_named_agent) else "false"
 
     ever_observed = list(document.get("agents") or [])
     currently_configured = list(document.get("currently_configured") or [])
@@ -796,6 +801,8 @@ def _integrated_row_cells(row, stack_label: str, now: datetime) -> list:
         _csv_cell(agentic_present),
         _csv_cell(commit_adoption),
         _csv_cell(adoption_level),
+        _csv_cell(agents_md_marker),
+        _csv_cell(agents_md_only),
         _csv_cell(_pipe_join(ever_observed)),
         _csv_cell(_pipe_join(current_activity)),
         _csv_cell(_pipe_join(currently_configured)),
@@ -822,7 +829,6 @@ def _integrated_row_cells(row, stack_label: str, now: datetime) -> list:
         _csv_cell(aba_json),
         _csv_cell(first_signal),
         _csv_cell(first_signal),
-        _csv_cell(""),
         _csv_cell(""),
         _csv_cell(repo_created_at or ""),
         _csv_cell(pushed_at or ""),

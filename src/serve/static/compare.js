@@ -358,6 +358,7 @@ let   filters = {
   cumulN:       10,
   menaMin:      5,
   topDensity:   12,
+  hideClaude:   false,
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -458,7 +459,7 @@ function getCountry(row) {
   return alias || raw;
 }
 function getMonth(row) {
-  const d = (row.created_at || row.repo_created_at || row.first_signal_at || "").trim().slice(0, 7);
+  const d = (row.repo_created_at || row.created_at || row.first_signal_at || "").trim().slice(0, 7);
   return d.length === 7 ? d : null;
 }
 function getAIDensity(row) {
@@ -495,11 +496,19 @@ function densityBucket(d) {
 }
 const DENSITY_BUCKET_ORDER = ["Config-only (0%)","Low (<10%)","Medium (10–40%)","High (40–80%)","Full (≥80%)"];
 
+function isClaudeAgent(name) {
+  return !!name && String(name).toLowerCase().includes("claude");
+}
 function enrichRow(row) {
   const lbl = getAdoptionLabel(row);
   const country = getCountry(row);
   const lvl = (row.adoption_level || "").trim().toLowerCase();
   const aiPresent = String(row.agentic_present || "").trim().toLowerCase() === "true";
+  const agentsAll = parseAgents(row);
+  const nonClaudeAgents = agentsAll.filter(a => !isClaudeAgent(a));
+  const primaryAgentOrig = (row.primary_agent || "").trim();
+  const currentAll = parsePipeList(row.current_agents);
+  const configuredAll = parsePipeList(row.configured_agents);
   // Headline "adoption" = any AI signal detected (agentic_present / has_signal).
   // The commit-ratio-based `commit_adoption` is retained in `_commit_adoption`
   // as an intensity axis (captured per-level in `_level`).
@@ -521,11 +530,19 @@ function enrichRow(row) {
     _is_mena: country ? MENA_COUNTRIES.has(country)     : false,
     _month:   getMonth(row),
     _density: getAIDensity(row),
-    _agents:  parseAgents(row),
-    _level:   ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : (lbl === "agentic" ? "limited" : "none"),
-    _current: parsePipeList(row.current_agents),
-    _configured: parsePipeList(row.configured_agents),
-    _primary_agent: (row.primary_agent || "").trim(),
+    _agents:  agentsAll,
+    _agents_orig: agentsAll,
+    _non_claude_agents: nonClaudeAgents,
+    _has_non_claude: nonClaudeAgents.length > 0,
+    _is_claude_primary: isClaudeAgent(primaryAgentOrig),
+    _level:       ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : (lbl === "agentic" ? "limited" : "none"),
+    _level_orig:  ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : (lbl === "agentic" ? "limited" : "none"),
+    _current:        currentAll,
+    _current_orig:   currentAll,
+    _configured:     configuredAll,
+    _configured_orig: configuredAll,
+    _primary_agent:       primaryAgentOrig,
+    _primary_agent_orig:  primaryAgentOrig,
     _agent_count:   toInt(row.agent_count, 0),
     _channels_count: toInt(row.channels_count, 0),
     _channels_fired: parsePipeList(row.channels_fired),
@@ -619,6 +636,30 @@ function getFilteredRows(onlyStacks) {
         er._adopted = er._adopted_orig;
         er._lbl = er._lbl_orig;
       }
+      // Hide-Claude toggle — rewrite agent fields and flip Claude-only repos to non-adopted.
+      if (filters.hideClaude) {
+        er._agents  = er._non_claude_agents;
+        er._current = er._current_orig.filter(a => !isClaudeAgent(a));
+        er._configured = er._configured_orig.filter(a => !isClaudeAgent(a));
+        if (isClaudeAgent(er._primary_agent_orig)) {
+          er._primary_agent = er._non_claude_agents[0] || "";
+        } else {
+          er._primary_agent = er._primary_agent_orig;
+        }
+        if (!er._has_non_claude) {
+          er._adopted = false;
+          er._lbl = "none";
+          er._level = "none";
+        } else {
+          er._level = er._level_orig;
+        }
+      } else {
+        er._agents = er._agents_orig;
+        er._current = er._current_orig;
+        er._configured = er._configured_orig;
+        er._primary_agent = er._primary_agent_orig;
+        er._level = er._level_orig;
+      }
       rows.push(er);
     }
   }
@@ -645,7 +686,7 @@ function destroyChart(id) {
 function destroyPrefix(prefix) {
   Object.keys(charts).filter(k => k.startsWith(prefix)).forEach(k => { charts[k].destroy(); delete charts[k]; });
 }
-function mkChart(id, type, data, options) {
+function mkChart(id, type, data, options, plugins) {
   const el = document.getElementById(id);
   if (!el) return null;
   // Clear any prior empty-state note and restore visibility.
@@ -655,17 +696,50 @@ function mkChart(id, type, data, options) {
   }
   el.style.display = "";
   const existing = charts[id];
-  if (existing && existing.config && existing.config.type === type) {
+  // Recreate when inline plugins are requested — Chart.js binds them at construction.
+  if (existing && existing.config && existing.config.type === type && !plugins) {
     existing.data = data;
     existing.options = options;
     existing.update("none");
     return existing;
   }
   if (existing) { existing.destroy(); delete charts[id]; }
-  const c = new Chart(el.getContext("2d"), { type, data, options });
+  const c = new Chart(el.getContext("2d"), { type, data, options, plugins: plugins || [] });
   charts[id] = c;
   return c;
 }
+
+// Dashed vertical reference line plugin — reads x value + label from
+// options.plugins.verticalRef = { value: <x>, label: "...", color: "..." }.
+const verticalRefLinePlugin = {
+  id: "verticalRefLine",
+  afterDatasetsDraw(chart, _args, opts) {
+    const cfg = chart.options.plugins && chart.options.plugins.verticalRef;
+    if (!cfg || cfg.value == null) return;
+    const xs = chart.scales.x;
+    if (!xs) return;
+    const x = xs.getPixelForValue(cfg.value);
+    const { top, bottom } = chart.chartArea;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.strokeStyle = cfg.color || "#E53935";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+    if (cfg.label) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = cfg.color || "#E53935";
+      ctx.font = "11px sans-serif";
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+      ctx.fillText(cfg.label, x + 4, top + 2);
+    }
+    ctx.restore();
+  },
+};
 
 // ── PNG download per chart ─────────────────────────────────────────────────────
 function downloadCanvasPNG(canvas, name) {
@@ -720,15 +794,138 @@ function attachDownloadButtons() {
   });
 }
 
-// ── Per-chart "normalize to %" toggle ──────────────────────────────────────────
+// ── Normalization controls (per-chart + section-level) ────────────────────────
+// Single-canvas charts use `normalizeMode[canvasId]`.
+// Grid charts built via buildCompareSlots share one toggle keyed by the parent
+// container id (`sectionNormalizeMode[containerId]`), so one click flips all
+// stacks in the grid together — the per-card toggle was misleading given the
+// JS/TS vs Go/Rust corpus-size gap (users saw 1-of-3 cards normalized by default).
+// A second toggle (`denominatorMode[containerId]`) lets opt-in grids switch
+// between "% of stack" and "% of agentic subset" to factor out the baseline
+// agentic-rate difference across stacks.
 const normalizeMode = {};
-function isNormalized(id) { return !!normalizeMode[id]; }
-function markNormalizable(id) {
-  const el = document.getElementById(id);
-  if (el) el.dataset.normalizable = "1";
+const sectionNormalizeMode = {};
+const denominatorMode = {};
+const canvasDenominatorMode = {};
+
+function _sectionContainerOf(canvasEl) {
+  if (!canvasEl) return null;
+  const slotsParent = canvasEl.closest(".compare-slots");
+  if (!slotsParent) return null;
+  const container = slotsParent.parentElement;
+  return container && container.id ? container : null;
 }
+
+function isNormalized(id) {
+  const el = document.getElementById(id);
+  if (el) {
+    const container = _sectionContainerOf(el);
+    if (container && sectionNormalizeMode[container.id]) return true;
+  }
+  return !!normalizeMode[id];
+}
+
+function getDenominator(canvasId) {
+  const el = document.getElementById(canvasId);
+  if (!el) return "total";
+  const container = _sectionContainerOf(el);
+  if (container && denominatorMode[container.id]) return denominatorMode[container.id];
+  if (canvasDenominatorMode[canvasId]) return canvasDenominatorMode[canvasId];
+  return "total";
+}
+
+function markNormalizable(id, opts) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.dataset.normalizable = "1";
+  if (opts && opts.denominator) el.dataset.denomToggle = "1";
+}
+
+function _mkToolbarBtn(spec) {
+  const btn = document.createElement("button");
+  btn.className = spec.className + (spec.active ? " active" : "");
+  btn.type = "button";
+  btn.title = spec.title;
+  btn.setAttribute("aria-label", spec.label);
+  btn.setAttribute("aria-pressed", spec.active ? "true" : "false");
+  btn.textContent = spec.text;
+  btn.addEventListener("click", ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    spec.onClick();
+  });
+  return btn;
+}
+
 function attachNormalizeButtons() {
+  const sections = new Map();
+  const singletons = [];
   document.querySelectorAll('canvas[data-normalizable="1"]').forEach(canvas => {
+    const container = _sectionContainerOf(canvas);
+    if (container) {
+      const key = container.id;
+      if (!sections.has(key)) {
+        const parentCard = container.closest(".compare-chart-card");
+        const heading = parentCard ? parentCard.querySelector(":scope > h3, :scope > h4") : null;
+        sections.set(key, { heading, canvases: [], denom: false });
+      }
+      const info = sections.get(key);
+      info.canvases.push(canvas);
+      if (canvas.dataset.denomToggle === "1") info.denom = true;
+      return;
+    }
+    singletons.push(canvas);
+  });
+
+  sections.forEach((info, key) => {
+    if (!info.heading) return;
+    const active = !!sectionNormalizeMode[key];
+    const normTitle = active ? "Showing % of base. Click to show raw counts." : "Show as % (flips every stack in this section together).";
+    let normBtn = info.heading.querySelector(".compare-norm-btn");
+    if (normBtn) {
+      normBtn.classList.toggle("active", active);
+      normBtn.setAttribute("aria-pressed", active ? "true" : "false");
+      normBtn.title = normTitle;
+    } else {
+      normBtn = _mkToolbarBtn({
+        className: "compare-norm-btn",
+        text: "%",
+        active,
+        label: "Toggle normalize to percent (section-wide)",
+        title: normTitle,
+        onClick: () => { sectionNormalizeMode[key] = !sectionNormalizeMode[key]; renderActiveTab(); },
+      });
+      info.heading.appendChild(normBtn);
+    }
+    if (info.denom) {
+      const denomActive = denominatorMode[key] === "agentic";
+      const denomTxt = denomActive ? "base: agentic" : "base: stack";
+      const denomTitle = denomActive
+        ? "Denominator = agentic repos per stack. Click to switch to full stack base."
+        : "Denominator = all repos per stack. Click to use the agentic subset instead (factors out the baseline agentic-rate gap).";
+      let denomBtn = info.heading.querySelector(".compare-denom-btn");
+      if (denomBtn) {
+        denomBtn.classList.toggle("active", denomActive);
+        denomBtn.setAttribute("aria-pressed", denomActive ? "true" : "false");
+        denomBtn.title = denomTitle;
+        denomBtn.textContent = denomTxt;
+      } else {
+        denomBtn = _mkToolbarBtn({
+          className: "compare-denom-btn",
+          text: denomTxt,
+          active: denomActive,
+          label: "Toggle denominator base (stack total vs agentic subset)",
+          title: denomTitle,
+          onClick: () => {
+            denominatorMode[key] = denomActive ? "total" : "agentic";
+            renderActiveTab();
+          },
+        });
+        info.heading.appendChild(denomBtn);
+      }
+    }
+  });
+
+  singletons.forEach(canvas => {
     const card = canvas.closest(".compare-chart-card");
     if (!card) return;
     let heading = null;
@@ -745,22 +942,46 @@ function attachNormalizeButtons() {
     if (btn) {
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
-      btn.title = active ? "Show raw counts" : "Normalize to % of stack";
+      btn.title = active ? "Show raw counts" : "Normalize to %";
       return;
     }
-    btn = document.createElement("button");
-    btn.className = "compare-norm-btn" + (active ? " active" : "");
-    btn.type = "button";
-    btn.title = active ? "Show raw counts" : "Normalize to % of stack";
-    btn.setAttribute("aria-label", "Toggle normalize to percent");
-    btn.setAttribute("aria-pressed", active ? "true" : "false");
-    btn.textContent = "%";
-    btn.addEventListener("click", ev => {
-      ev.preventDefault(); ev.stopPropagation();
-      normalizeMode[canvas.id] = !normalizeMode[canvas.id];
-      renderActiveTab();
+    btn = _mkToolbarBtn({
+      className: "compare-norm-btn",
+      text: "%",
+      active,
+      label: "Toggle normalize to percent",
+      title: active ? "Show raw counts" : "Normalize to %",
+      onClick: () => { normalizeMode[canvas.id] = !normalizeMode[canvas.id]; renderActiveTab(); },
     });
     heading.appendChild(btn);
+
+    if (canvas.dataset.denomToggle === "1") {
+      const denomActive = canvasDenominatorMode[canvas.id] === "agentic";
+      const denomTxt = denomActive ? "base: agentic" : "base: stack";
+      const denomTitle = denomActive
+        ? "Denominator = agentic repos per stack. Click to switch to full stack base."
+        : "Denominator = all repos per stack. Click to use the agentic subset instead (factors out the baseline agentic-rate gap).";
+      let denomBtn = heading.querySelector(".compare-denom-btn");
+      if (denomBtn) {
+        denomBtn.classList.toggle("active", denomActive);
+        denomBtn.setAttribute("aria-pressed", denomActive ? "true" : "false");
+        denomBtn.title = denomTitle;
+        denomBtn.textContent = denomTxt;
+      } else {
+        denomBtn = _mkToolbarBtn({
+          className: "compare-denom-btn",
+          text: denomTxt,
+          active: denomActive,
+          label: "Toggle denominator base (stack total vs agentic subset)",
+          title: denomTitle,
+          onClick: () => {
+            canvasDenominatorMode[canvas.id] = denomActive ? "total" : "agentic";
+            renderActiveTab();
+          },
+        });
+        heading.appendChild(denomBtn);
+      }
+    }
   });
 }
 
@@ -773,17 +994,13 @@ const CHART_INFO = {
     title: "Adoption Rate by Stack",
     desc: "Share of repos classified as agentic (any named-agent evidence) in each stack. Error bars show Wilson 95% confidence intervals.",
   },
-  "chart-adoption-split": {
-    title: "Agentic / Non-agentic Split",
-    desc: "For each stack, how the repos split between agentic and not. Useful to eyeball the raw composition — not just the rate.",
-  },
   "chart-adoption-depth": {
     title: "Adoption Depth",
     desc: "Breakdown of agentic repos by AI-authored commit ratio: Limited (<5%), Consistent (5–20%), Pervasive (≥20%).",
   },
   "chart-channel-breadth": {
     title: "Detection Signal Breadth",
-    desc: "For each stack, how many of the channels (file, author, commit_trailer, pr_metadata, branch, label, bot, issue) fired at least once.",
+    desc: "For each stack, how many repos had at least one positive hit per channel. Only channels backed by a has_*_evidence column are shown (file, commit_trailer, pr_metadata, author, branch) — bot/issue/label aren't consistently measured across stacks.",
   },
   // ── Agents ─────────────────────────────────────────────────────────────
   "compare-agent-lifecycle-stacks": {
@@ -794,13 +1011,13 @@ const CHART_INFO = {
     title: "Multi-Agent Concentration",
     desc: "Share of agentic repos using exactly 1, 2, 3+ distinct agents. Flat distribution = stacks blending tools; spike at 1 = single-agent loyalty.",
   },
-  "compare-primary-agent-stacks": {
+  "chart-primary-agent-combined": {
     title: "Primary Agent Market Share",
-    desc: "The single top-scoring agent per repo, aggregated across the stack. One slice per agent family.",
+    desc: "Dominant agent per repo (strongest evidence trail). Bars for each stack sit side-by-side so the corpus-size gap is obvious — use % and the base toggle to normalize.",
   },
-  "compare-agents-top-stacks": {
+  "chart-agents-top-combined": {
     title: "Top Agents",
-    desc: "Top-N agent families by repo count in this stack. Multiple agents per repo can contribute.",
+    desc: "Top agent families (union across stacks). Multiple agents per repo can contribute. Grouped bars reveal the raw corpus gap; toggle % or base to switch to shares.",
   },
   "compare-tool-loyalty-stacks": {
     title: "Tool Loyalty",
@@ -818,12 +1035,28 @@ const CHART_INFO = {
     title: "AI Density Distribution",
     desc: "Per-stack histogram of the AI-authored commit ratio. Mass near 0% = config-only; mass near 1 = saturated.",
   },
-  "compare-density-by-agent-stacks": {
+  "chart-agent-families-treemap": {
+    title: "Agent Families Treemap",
+    desc: "Every agent family the detector recognized across the three corpora. Tile area = number of repos touching the agent. Tile color = pricing bucket from the codebook (Free / Metered / Paid-Sub / Unclassified).",
+  },
+  "chart-adoption-per-agent": {
+    title: "Adoption Depth per Agent",
+    desc: "For each top agent, the share of repos that touch it and reach Consistent or Pervasive adoption. High bar = agent drives deep use; low bar = agent appears but doesn't stick. Hidden when fewer than 20 repos per agent × stack cell.",
+  },
+  "chart-paid-vs-free": {
+    title: "Paid vs Free Tool Mix",
+    desc: "Among adopted repos in each stack, the share whose primary agent is Free (C0–C2), Metered (C3), Paid-Sub (C4–C5), or Unclassified (agent not in the codebook). Classification per the AI Coding Agent Cost Codebook.",
+  },
+  "chart-density-by-agent-combined": {
     title: "AI Density by Agent",
     desc: "For this stack, how deep each agent gets into commits. Compares agents by median/quartile AI ratio.",
   },
   // ── Geography ──────────────────────────────────────────────────────────
-  "compare-country-resolution-stacks": {
+  "chart-world-map": {
+    title: "World Map — Adoption Rate",
+    desc: "Choropleth: country color = share of that country's resolved repos that are agentic. Uses the stack picked in the dropdown; grey countries either aren't in the corpus or fall below the minimum-repos threshold.",
+  },
+  "chart-country-resolution-combined": {
     title: "Country Resolution per Stack",
     desc: "For the selected stack, how many repos had their owner location parsed and at what confidence vs. how many were unresolved. Use it as a data-quality lens before interpreting other geo charts. Vocabulary differs per stack (Go: high/medium/low · JS/TS: name/region/weak).",
   },
@@ -895,6 +1128,10 @@ const CHART_INFO = {
   "chart-cumulative-adopters": {
     title: "Cumulative Agentic Repos per Stack",
     desc: "Running total of agentic repos by stack. Steeper curve = faster accumulation. Toggle % to compare growth shape (each stack normalised to its own final).",
+  },
+  "chart-age-delay-hist": {
+    title: "Age-Delay Distribution",
+    desc: "For each stack, histogram of the gap between a repo's oldest scanned commit and its first AI signal. Bars show the share of each stack's agentic repos in each bin, so corpus-size differences don't distort the shape.",
   },
   "chart-retrofit-greenfield": {
     title: "Greenfield vs Retrofit",
@@ -1196,6 +1433,7 @@ Chart.register(errorBarPlugin);
 
 // ── Per-stack grid helper ──────────────────────────────────────────────────────
 const slotState = {};  // keyed by containerId → { a: label, b: label }
+
 function buildCompareSlots(containerId, stackLabels, buildFn, opts) {
   opts = opts || {};
   const useHtml = opts.html === true;
@@ -1228,8 +1466,8 @@ function buildCompareSlots(containerId, stackLabels, buildFn, opts) {
       sel.appendChild(o);
     });
     header.appendChild(h4); header.appendChild(sel);
-    card.appendChild(header);
     const bodyId = containerId + "-" + key;
+    card.appendChild(header);
     let body;
     if (useHtml) {
       body = document.createElement("div");
@@ -1371,22 +1609,6 @@ function renderOverview() {
     scales: {
       x: { ticks: { color: th.text }, grid: { color: th.grid } },
       y: { min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } },
-    },
-  }));
-
-  // Stacked split bar — adoption depth mix per stack
-  mkChart("chart-adoption-split", "bar", {
-    labels: summary.map(s => s.lbl),
-    datasets: [
-      { label: "Pervasive",  data: summary.map(s => s.n > 0 ? s.pervasive  / s.n * 100 : 0), backgroundColor: ADOPTION_DEPTH_COLORS.pervasive  + "cc", borderRadius: 2 },
-      { label: "Consistent", data: summary.map(s => s.n > 0 ? s.consistent / s.n * 100 : 0), backgroundColor: ADOPTION_DEPTH_COLORS.consistent + "cc", borderRadius: 2 },
-      { label: "Limited",    data: summary.map(s => s.n > 0 ? s.limited    / s.n * 100 : 0), backgroundColor: ADOPTION_DEPTH_COLORS.limited    + "cc", borderRadius: 2 },
-      { label: "No AI",      data: summary.map(s => s.n > 0 ? (s.n - s.adopted) / s.n * 100 : 0), backgroundColor: ADOPTION_DEPTH_COLORS.none       + "cc", borderRadius: 2 },
-    ],
-  }, commonOpts({
-    scales: {
-      x: { stacked: true, ticks: { color: th.text }, grid: { color: th.grid } },
-      y: { stacked: true, min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } },
     },
   }));
 
@@ -1552,20 +1774,23 @@ function renderAdoptionDepthChart(all, stackLabels) {
   }));
 }
 
-const CHANNEL_ORDER = ["file","author","branch","bot","commit_trailer","pr_metadata","issue","label"];
+// Only channels backed by a `has_<channel>_evidence` column are reliable across
+// stacks. The `channels_fired` pipe-list field is a per-pipeline artifact: the
+// JS/TS pipeline populates it for ~every row with ~every channel (a "channel
+// was tested" flag, not "fired"), so counting it inflates the JS/TS bars to
+// near 100% on every channel. The has_*_evidence columns are consistent.
+const CHANNEL_ORDER = ["file","commit_trailer","pr_metadata","author","branch"];
 function renderChannelBreadthChart(all) {
   const th = getTheme();
   const id = "chart-channel-breadth";
   if (!all.length) { destroyChart(id); return; }
   const norm = isNormalized(id);
   const stackLabels = [...new Set(all.map(r => r._stack || r.stack))];
-  const useFired = all.some(r => r._channels_fired && r._channels_fired.length);
   const stackRaw = {}, stackTotal = {};
   stackLabels.forEach(lbl => {
     const srows = all.filter(r => (r._stack || r.stack) === lbl);
     stackTotal[lbl] = srows.length || 1;
     stackRaw[lbl] = CHANNEL_ORDER.map(ch => {
-      if (useFired) return srows.filter(r => r._channels_fired.includes(ch)).length;
       const key = "has_" + ch + "_evidence";
       return srows.filter(r => String(r[key] || "").toLowerCase() === "true").length;
     });
@@ -1613,34 +1838,65 @@ function renderAgents() {
   renderAgentConcentrationChart(all);
   renderPrimaryAgentChart(all, stackLabels);
 
-  // Top agents per stack (per-stack grid)
-  buildCompareSlots("compare-agents-top-stacks", stackLabels, (id, lbl) => {
-    const rows = all.filter(r => (r._stack || r.stack) === lbl);
-    const counts = {};
-    rows.forEach(r => r._agents.forEach(a => { counts[a] = (counts[a] || 0) + 1; }));
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, topN).reverse();
-    if (!sorted.length) return;
+  // Top agents — single grouped chart across stacks
+  (() => {
+    const id = "chart-agents-top-combined";
+    if (!document.getElementById(id)) return;
     const norm = isNormalized(id);
-    const total = rows.length || 1;
-    const raw = sorted.map(([, c]) => c);
-    mkChart(id, "bar", {
-      labels: sorted.map(([a]) => a),
-      datasets: [{ label: "Repos", data: norm ? raw.map(v => v / total * 100) : raw,
-        backgroundColor: stackColorForLabel(lbl) + "cc", borderColor: stackColorForLabel(lbl), borderWidth: 1, borderRadius: 3 }],
-    }, commonOpts({ indexAxis: "y",
+    const denom = getDenominator(id);
+    const perStackRows = {};
+    const perStackDenom = {};
+    stackLabels.forEach(lbl => {
+      const stackRows = all.filter(r => (r._stack || r.stack) === lbl);
+      const base = denom === "agentic" ? stackRows.filter(r => r._lbl === "agentic") : stackRows;
+      perStackRows[lbl] = base;
+      perStackDenom[lbl] = base.length || 1;
+    });
+    const totalCounts = {};
+    stackLabels.forEach(lbl => {
+      perStackRows[lbl].forEach(r => r._agents.forEach(a => { totalCounts[a] = (totalCounts[a] || 0) + 1; }));
+    });
+    const agents = Object.entries(totalCounts).sort((a, b) => b[1] - a[1]).slice(0, topN).map(([a]) => a).reverse();
+    if (!agents.length) { destroyChart(id); return; }
+    const rawByStack = {};
+    stackLabels.forEach(lbl => {
+      const c = {};
+      perStackRows[lbl].forEach(r => r._agents.forEach(a => { c[a] = (c[a] || 0) + 1; }));
+      rawByStack[lbl] = agents.map(a => c[a] || 0);
+    });
+    const baseName = denom === "agentic" ? "agentic repos" : "stack";
+    const datasets = stackLabels.map(lbl => {
+      const raw = rawByStack[lbl];
+      const n = perStackDenom[lbl];
+      return {
+        label: `${lbl} (n=${n.toLocaleString()})`,
+        data: norm ? raw.map(v => v / n * 100) : raw,
+        _raw: raw, _n: n,
+        backgroundColor: stackColorForLabel(lbl) + "cc",
+        borderColor: stackColorForLabel(lbl),
+        borderWidth: 1,
+        borderRadius: 3,
+      };
+    });
+    mkChart(id, "bar", { labels: agents, datasets }, commonOpts({
+      indexAxis: "y",
       plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: ctx => `${raw[ctx.dataIndex].toLocaleString()} repos (${pct(raw[ctx.dataIndex] / total)})` } },
+        legend: { position: "top", labels: { color: th.text } },
+        tooltip: { callbacks: { label: ctx => {
+          const ds = ctx.dataset;
+          const c = ds._raw[ctx.dataIndex];
+          return `${ds.label}: ${c.toLocaleString()} (${pct(c / ds._n)} of ${baseName})`;
+        } } },
       },
       scales: {
         x: norm
-          ? { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "% of stack", color: th.text } }
-          : { ticks: { color: th.text }, grid: { color: th.grid } },
+          ? { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: `% of ${baseName}`, color: th.text } }
+          : { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Repos", color: th.text } },
         y: { ticks: { color: th.text }, grid: { display: false } },
       },
     }));
-    markNormalizable(id);
-  });
+    markNormalizable(id, { denominator: true });
+  })();
 
   renderToolLoyaltyChart(all, stackLabels);
   renderAgentDiversityChart(all, stackLabels);
@@ -1682,31 +1938,324 @@ function renderAgents() {
       scales: { x: { ticks: { color: th.text, maxTicksLimit: 10 }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { color: th.grid } } } }));
   });
 
-  // Density by agent per stack
-  buildCompareSlots("compare-density-by-agent-stacks", stackLabels, (id, lbl) => {
-    const rows = agentic.filter(r => (r._stack || r.stack) === lbl);
-    if (!rows.length) return;
-    const counts = {};
-    rows.forEach(r => r._agents.forEach(a => { counts[a] = (counts[a] || 0) + 1; }));
-    const topAgents = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, filters.topDensity).map(([a]) => a);
-    const stats = topAgents.map(agent => {
-      const densities = rows.filter(r => r._agents.includes(agent)).map(r => r._density).sort((a, b) => a - b);
-      if (densities.length < 3) return null;
-      const med = densities[Math.floor(densities.length / 2)];
-      const q1  = densities[Math.floor(densities.length / 4)];
-      const q3  = densities[Math.floor(3 * densities.length / 4)];
-      return { agent, med, q1, q3, n: densities.length };
-    }).filter(Boolean).sort((a, b) => a.med - b.med);
-    if (!stats.length) return;
-    mkChart(id, "bar", {
-      labels: stats.map(s => s.agent),
-      datasets: [{ label: "Median AI Density", data: stats.map(s => s.med * 100),
-        backgroundColor: stackColorForLabel(lbl) + "cc", borderColor: stackColorForLabel(lbl), borderWidth: 1, borderRadius: 3,
-        errorBars: stats.map(s => ({ lo: s.q1, hi: s.q3 })) }],
-    }, commonOpts({ indexAxis: "y",
-      plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => { const s = stats[ctx.dataIndex]; return [`Median: ${pct(s.med)}`, `IQR: ${pct(s.q1)} – ${pct(s.q3)}`, `n: ${s.n}`]; } } } },
-      scales: { x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } }));
+  // Density by agent — single grouped chart across stacks
+  (() => {
+    const id = "chart-density-by-agent-combined";
+    if (!document.getElementById(id)) return;
+    const perStackStats = {};
+    const unionCounts = {};
+    stackLabels.forEach(lbl => {
+      const rows = agentic.filter(r => (r._stack || r.stack) === lbl);
+      const counts = {};
+      rows.forEach(r => r._agents.forEach(a => { counts[a] = (counts[a] || 0) + 1; }));
+      const topAgents = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, filters.topDensity).map(([a]) => a);
+      const perAgent = {};
+      topAgents.forEach(agent => {
+        const densities = rows.filter(r => r._agents.includes(agent)).map(r => r._density).sort((a, b) => a - b);
+        if (densities.length < 3) return;
+        perAgent[agent] = {
+          med: densities[Math.floor(densities.length / 2)],
+          q1:  densities[Math.floor(densities.length / 4)],
+          q3:  densities[Math.floor(3 * densities.length / 4)],
+          n: densities.length,
+        };
+        unionCounts[agent] = (unionCounts[agent] || 0) + densities.length;
+      });
+      perStackStats[lbl] = perAgent;
+    });
+    const agents = Object.entries(unionCounts).sort((a, b) => b[1] - a[1]).slice(0, filters.topDensity).map(([a]) => a);
+    if (!agents.length) { destroyChart(id); return; }
+    // Order rows by the max median across stacks (ascending) for a readable layout.
+    const sortedAgents = agents.slice().sort((a, b) => {
+      const ma = Math.max(...stackLabels.map(l => (perStackStats[l][a]?.med ?? -1)));
+      const mb = Math.max(...stackLabels.map(l => (perStackStats[l][b]?.med ?? -1)));
+      return ma - mb;
+    });
+    const datasets = stackLabels.map(lbl => {
+      const data = sortedAgents.map(a => {
+        const s = perStackStats[lbl][a];
+        return s ? s.med * 100 : null;
+      });
+      const errorBars = sortedAgents.map(a => {
+        const s = perStackStats[lbl][a];
+        return s ? { lo: s.q1, hi: s.q3 } : null;
+      });
+      const _stats = sortedAgents.map(a => perStackStats[lbl][a] || null);
+      return {
+        label: lbl,
+        data,
+        errorBars,
+        _stats,
+        backgroundColor: stackColorForLabel(lbl) + "cc",
+        borderColor: stackColorForLabel(lbl),
+        borderWidth: 1, borderRadius: 3,
+      };
+    });
+    mkChart(id, "bar", { labels: sortedAgents, datasets }, commonOpts({
+      indexAxis: "y",
+      plugins: {
+        legend: { position: "top", labels: { color: th.text } },
+        tooltip: { callbacks: { label: ctx => {
+          const s = ctx.dataset._stats[ctx.dataIndex];
+          if (!s) return `${ctx.dataset.label}: no data`;
+          return [`${ctx.dataset.label}`, `Median: ${pct(s.med)}`, `IQR: ${pct(s.q1)} – ${pct(s.q3)}`, `n: ${s.n}`];
+        } } },
+      },
+      scales: {
+        x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Median AI commit density", color: th.text } },
+        y: { ticks: { color: th.text }, grid: { display: false } },
+      },
+    }));
+  })();
+
+  renderAdoptionPerAgent(all, stackLabels);
+  renderPaidVsFreeChart(all, stackLabels);
+  renderAgentFamiliesTreemap(all);
+}
+
+// ── Agent families treemap ────────────────────────────────────────────────────
+function renderAgentFamiliesTreemap(all) {
+  const canvas = document.getElementById("chart-agent-families-treemap");
+  if (!canvas) return;
+  const th = getTheme();
+  // Count touches per agent across all stacks.
+  const counts = {};
+  all.forEach(r => r._agents.forEach(a => {
+    if (!a || a === "Generic" || a === "Rejected/noise") return;
+    counts[a] = (counts[a] || 0) + 1;
+  }));
+  const tree = Object.entries(counts).map(([agent, n]) => {
+    const bucket = pricingBucketForAgent(agent);
+    const entry = AGENT_CATEGORY[agent.toLowerCase()];
+    return {
+      agent,
+      n,
+      bucket,
+      cat: entry ? entry.cat : "Unknown",
+    };
+  }).sort((a, b) => b.n - a.n);
+  if (!tree.length) { destroyChart("chart-agent-families-treemap"); return; }
+  const existing = charts["chart-agent-families-treemap"];
+  if (existing) { existing.destroy(); delete charts["chart-agent-families-treemap"]; }
+  charts["chart-agent-families-treemap"] = new Chart(canvas.getContext("2d"), {
+    type: "treemap",
+    data: {
+      datasets: [{
+        tree,
+        key: "n",
+        borderWidth: 0.5,
+        borderColor: th.grid || "#ccc",
+        spacing: 1,
+        backgroundColor: ctx => {
+          if (ctx.type !== "data") return "transparent";
+          const d = ctx.raw && ctx.raw._data;
+          const b = d ? d.bucket : "Unclassified";
+          return (PRICING_COLORS[b] || "#BDBDBD") + "cc";
+        },
+        labels: {
+          display: true,
+          color: "#111",
+          font: { size: 11, weight: "600" },
+          formatter: ctx => {
+            const d = ctx.raw && ctx.raw._data;
+            if (!d) return "";
+            if (ctx.raw.w < 55 || ctx.raw.h < 24) return "";
+            return [`${d.agent}`, `${d.n.toLocaleString()} · ${d.cat}`];
+          },
+          overflow: "hidden",
+          align: "center",
+          position: "middle",
+        },
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: items => {
+              const d = items[0].raw && items[0].raw._data;
+              return d ? d.agent : "";
+            },
+            label: ctx => {
+              const d = ctx.raw && ctx.raw._data;
+              if (!d) return "";
+              return [
+                `Bucket: ${d.bucket} (${d.cat})`,
+                `Repos touching: ${d.n.toLocaleString()}`,
+              ];
+            },
+          },
+        },
+      },
+    },
   });
+}
+
+// ── Adoption Depth per Agent ──────────────────────────────────────────────────
+function renderAdoptionPerAgent(all, stackLabels) {
+  const canvas = document.getElementById("chart-adoption-per-agent");
+  if (!canvas) return;
+  const th = getTheme();
+  const topN = filters.topAgents || 8;
+  const MIN_N = 20;
+  // Pick top agents by union across stacks (same convention as Top Agents chart).
+  const totalCounts = {};
+  all.forEach(r => r._agents.forEach(a => {
+    if (!a || a === "Generic" || a === "Rejected/noise") return;
+    totalCounts[a] = (totalCounts[a] || 0) + 1;
+  }));
+  const agents = Object.entries(totalCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topN)
+    .map(([a]) => a)
+    .reverse(); // reversed so highest-count agent appears at top of a horizontal bar
+  if (!agents.length) { destroyChart("chart-adoption-per-agent"); return; }
+  const DEEP = new Set(["consistent", "pervasive"]);
+  const datasets = stackLabels.map(lbl => {
+    const srows = all.filter(r => (r._stack || r.stack) === lbl);
+    const data = [];
+    const _raw = [];
+    const _n = [];
+    agents.forEach(agent => {
+      const touch = srows.filter(r => r._agents.includes(agent));
+      const deep = touch.filter(r => DEEP.has(r._level)).length;
+      const n = touch.length;
+      _n.push(n);
+      _raw.push(deep);
+      data.push(n >= MIN_N ? (deep / n * 100) : null);
+    });
+    return {
+      label: lbl,
+      data,
+      _raw,
+      _n,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl),
+      borderWidth: 1,
+      borderRadius: 3,
+    };
+  });
+  mkChart("chart-adoption-per-agent", "bar", {
+    labels: agents,
+    datasets,
+  }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text, font: { size: 11 }, boxWidth: 10 } },
+      tooltip: {
+        callbacks: {
+          label: ctx => {
+            const n = ctx.dataset._n[ctx.dataIndex];
+            const deep = ctx.dataset._raw[ctx.dataIndex];
+            if (n < MIN_N) return `${ctx.dataset.label}: n=${n} (below ${MIN_N} minimum)`;
+            const rate = (deep / n * 100).toFixed(1);
+            return `${ctx.dataset.label}: ${deep.toLocaleString()} / ${n.toLocaleString()} deep (${rate}%)`;
+          },
+        },
+      },
+    },
+    scales: {
+      x: { min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Share of touching repos that reach Consistent or Pervasive", color: th.text } },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+// ── Paid vs Free (adopted repos, by primary agent) ────────────────────────────
+const PRICING_BUCKETS = ["Free", "Metered", "Paid-Sub", "Unclassified"];
+const PRICING_COLORS = {
+  "Free":         "#66BB6A",
+  "Metered":      "#FFB74D",
+  "Paid-Sub":     "#EF5350",
+  "Unclassified": "#BDBDBD",
+};
+function pricingBucketForAgent(name) {
+  if (!name) return "Unclassified";
+  const entry = AGENT_CATEGORY[String(name).trim().toLowerCase()];
+  if (!entry) return "Unclassified";
+  if (entry.cat === "C3") return "Metered";
+  if (FREE_CATS.has(entry.cat)) return "Free";
+  if (entry.cat === "C4" || entry.cat === "C5") return "Paid-Sub";
+  return "Unclassified"; // X, Unknown, C3-P if any
+}
+
+function renderPaidVsFreeChart(all, stackLabels) {
+  const canvas = document.getElementById("chart-paid-vs-free");
+  if (!canvas) return;
+  const th = getTheme();
+  const perStack = stackLabels.map(lbl => {
+    const adopted = all.filter(r => (r._stack || r.stack) === lbl && r._adopted);
+    const counts = { Free: 0, Metered: 0, "Paid-Sub": 0, Unclassified: 0 };
+    adopted.forEach(r => { counts[pricingBucketForAgent(r._primary_agent)]++; });
+    const total = adopted.length || 1;
+    return { lbl, counts, total, n: adopted.length };
+  });
+  const datasets = PRICING_BUCKETS.map(bucket => ({
+    label: bucket,
+    data: perStack.map(ps => ps.n ? ps.counts[bucket] / ps.total * 100 : 0),
+    _raw: perStack.map(ps => ps.counts[bucket]),
+    _totals: perStack.map(ps => ps.n),
+    backgroundColor: PRICING_COLORS[bucket] + "cc",
+    borderColor: PRICING_COLORS[bucket],
+    borderWidth: 1,
+    borderRadius: 2,
+  }));
+  mkChart("chart-paid-vs-free", "bar", {
+    labels: perStack.map(ps => ps.lbl),
+    datasets,
+  }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "bottom", labels: { color: th.text, font: { size: 11 }, boxWidth: 10 } },
+      tooltip: {
+        callbacks: {
+          label: ctx => {
+            const n = ctx.dataset._raw[ctx.dataIndex];
+            const t = ctx.dataset._totals[ctx.dataIndex];
+            const pctV = t ? (n / t * 100).toFixed(1) : "0";
+            return `${ctx.dataset.label}: ${n.toLocaleString()} / ${t.toLocaleString()} adopted (${pctV}%)`;
+          },
+          title: items => {
+            const ps = perStack[items[0].dataIndex];
+            return `${ps.lbl} · ${ps.n.toLocaleString()} adopted repos`;
+          },
+        },
+      },
+    },
+    scales: {
+      x: { stacked: true, min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Share of adopted repos", color: th.text } },
+      y: { stacked: true, ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+const PRICING_CODEBOOK_ROWS = [
+  { code: "C0",      bucket: "Free",         meaning: "$0 forever via local/open models (OSS harness)" },
+  { code: "C1",      bucket: "Free",         meaning: "Vendor free tier, capped, no expiry" },
+  { code: "C1-P",    bucket: "Free",         meaning: "Free only for public/OSS repos" },
+  { code: "C2",      bucket: "Free",         meaning: "Free for students / verified OSS / by application" },
+  { code: "C3",      bucket: "Metered",      meaning: "Metered — pay only API tokens/credits, no subscription" },
+  { code: "C4",      bucket: "Paid-Sub",     meaning: "Paid subscription required" },
+  { code: "C5",      bucket: "Paid-Sub",     meaning: "Enterprise / sales-only / discontinued" },
+  { code: "X",       bucket: "Unclassified", meaning: "Not a coding agent (framework/registry)" },
+  { code: "Unknown", bucket: "Unclassified", meaning: "Could not verify" },
+];
+function renderPricingLegend() {
+  const host = document.getElementById("chart-pricing-legend");
+  if (!host) return;
+  host.innerHTML = `
+    <table class="data-table" style="width:100%;font-size:.85rem">
+      <thead><tr><th>Code</th><th>Bucket</th><th>Meaning</th></tr></thead>
+      <tbody>${PRICING_CODEBOOK_ROWS.map(r => `
+        <tr>
+          <td><code>${r.code}</code></td>
+          <td><span style="display:inline-block;width:10px;height:10px;background:${PRICING_COLORS[r.bucket]};border-radius:2px;vertical-align:middle;margin-right:.35rem"></span>${r.bucket}</td>
+          <td>${r.meaning}</td>
+        </tr>`).join("")}</tbody>
+    </table>`;
 }
 
 // ── Agent-tab extras ──────────────────────────────────────────────────────────
@@ -1906,38 +2455,63 @@ function renderAgentDiversityChart(all, stackLabels) {
 
 function renderPrimaryAgentChart(all, stackLabels) {
   const th = getTheme();
-  buildCompareSlots("compare-primary-agent-stacks", stackLabels, (id, lbl) => {
-    const rows = all.filter(r => (r._stack || r.stack) === lbl && r._primary_agent);
-    if (!rows.length) return;
-    const counts = {};
-    rows.forEach(r => { counts[r._primary_agent] = (counts[r._primary_agent] || 0) + 1; });
-    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 10);
-    const n = rows.length;
-    const norm = isNormalized(id);
-    const raw = top.map(([, c]) => c);
-    mkChart(id, "bar", {
-      labels: top.map(([a]) => a),
-      datasets: [{
-        label: "Repos",
-        data: norm ? raw.map(v => v / n * 100) : raw,
-        backgroundColor: top.map((_, i) => PALETTE[i % PALETTE.length] + "cc"),
-        borderRadius: 3,
-      }],
-    }, commonOpts({
-      indexAxis: "y",
-      plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: ctx => `${ctx.label}: ${raw[ctx.dataIndex].toLocaleString()} (${pct(raw[ctx.dataIndex] / n)})` } },
-      },
-      scales: {
-        x: norm
-          ? { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "% of stack", color: th.text } }
-          : { ticks: { color: th.text }, grid: { color: th.grid } },
-        y: { ticks: { color: th.text }, grid: { display: false } },
-      },
-    }));
-    markNormalizable(id);
+  const id = "chart-primary-agent-combined";
+  if (!document.getElementById(id)) return;
+  const norm = isNormalized(id);
+  const denom = getDenominator(id);
+  const perStackRows = {};
+  const perStackDenom = {};
+  stackLabels.forEach(lbl => {
+    const stackRows = all.filter(r => (r._stack || r.stack) === lbl);
+    const base = denom === "agentic" ? stackRows.filter(r => r._lbl === "agentic") : stackRows;
+    perStackRows[lbl] = base.filter(r => r._primary_agent);
+    perStackDenom[lbl] = base.length || 1;
   });
+  const totalCounts = {};
+  stackLabels.forEach(lbl => {
+    perStackRows[lbl].forEach(r => { totalCounts[r._primary_agent] = (totalCounts[r._primary_agent] || 0) + 1; });
+  });
+  const agents = Object.entries(totalCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([a]) => a);
+  if (!agents.length) { destroyChart(id); return; }
+  const rawByStack = {};
+  stackLabels.forEach(lbl => {
+    const c = {};
+    perStackRows[lbl].forEach(r => { c[r._primary_agent] = (c[r._primary_agent] || 0) + 1; });
+    rawByStack[lbl] = agents.map(a => c[a] || 0);
+  });
+  const baseName = denom === "agentic" ? "agentic repos" : "stack";
+  const datasets = stackLabels.map(lbl => {
+    const raw = rawByStack[lbl];
+    const n = perStackDenom[lbl];
+    return {
+      label: `${lbl} (n=${n.toLocaleString()})`,
+      data: norm ? raw.map(v => v / n * 100) : raw,
+      _raw: raw,
+      _n: n,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl),
+      borderWidth: 1,
+      borderRadius: 3,
+    };
+  });
+  mkChart(id, "bar", { labels: agents, datasets }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: { label: ctx => {
+        const ds = ctx.dataset;
+        const c = ds._raw[ctx.dataIndex];
+        return `${ds.label}: ${c.toLocaleString()} (${pct(c / ds._n)} of ${baseName})`;
+      } } },
+    },
+    scales: {
+      x: norm
+        ? { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: `% of ${baseName}`, color: th.text } }
+        : { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Repos", color: th.text } },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+  markNormalizable(id, { denominator: true });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1961,58 +2535,89 @@ const GEO_CONF_LABELS = {
 
 function renderCountryResolutionChart(all, stackLabels) {
   const th = getTheme();
-  buildCompareSlots("compare-country-resolution-stacks", stackLabels, (id, lbl) => {
+  const id = "chart-country-resolution-combined";
+  if (!document.getElementById(id)) return;
+  const norm = isNormalized(id);
+  const perStackBuckets = {};
+  const perStackTotal = {};
+  stackLabels.forEach(lbl => {
     const rows = all.filter(r => (r._stack || r.stack) === lbl);
-    if (!rows.length) return;
     const buckets = {};
     rows.forEach(r => {
       const key = r._country ? r._geo_tier : "unresolved";
       buckets[key] = (buckets[key] || 0) + 1;
     });
-    const total = rows.length;
-    const ordered = GEO_CONF_ORDER.filter(k => buckets[k]);
-    const labels = ordered.map(k => GEO_CONF_LABELS[k] || k);
-    const counts = ordered.map(k => buckets[k]);
-    const pcts = counts.map(c => c / total * 100);
-    const colors = ordered.map(k => (GEO_CONF_COLORS[k] || "#78909C") + "cc");
-    const resolvedN = rows.filter(r => r._country).length;
-    const unresolvedN = total - resolvedN;
-    mkChart(id, "bar", {
-      labels,
-      datasets: [{
-        label: lbl,
-        data: counts,
-        _pct: pcts,
-        backgroundColor: colors,
-        borderColor: colors.map(c => c.slice(0, 7)),
-        borderWidth: 1, borderRadius: 3,
-      }],
-    }, commonOpts({
-      indexAxis: "y",
-      plugins: {
-        legend: { display: false },
-        title: {
-          display: true,
-          color: th.text,
-          font: { size: 12, weight: "normal" },
-          text: `Total ${total.toLocaleString()} · Resolved ${resolvedN.toLocaleString()} (${(resolvedN/total*100).toFixed(1)}%) · Unresolved ${unresolvedN.toLocaleString()} (${(unresolvedN/total*100).toFixed(1)}%)`,
-        },
-        tooltip: { callbacks: {
-          label: ctx => `${ctx.raw.toLocaleString()} repos (${pcts[ctx.dataIndex].toFixed(1)}%)`,
-        } },
-      },
-      scales: {
-        x: { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Repos", color: th.text } },
-        y: { ticks: { color: th.text }, grid: { display: false } },
-      },
-    }));
+    perStackBuckets[lbl] = buckets;
+    perStackTotal[lbl] = rows.length || 1;
   });
+  const presentKeys = GEO_CONF_ORDER.filter(k => stackLabels.some(lbl => perStackBuckets[lbl][k]));
+  if (!presentKeys.length) { destroyChart(id); return; }
+  const labels = presentKeys.map(k => GEO_CONF_LABELS[k] || k);
+  const datasets = stackLabels.map(lbl => {
+    const raw = presentKeys.map(k => perStackBuckets[lbl][k] || 0);
+    const n = perStackTotal[lbl];
+    return {
+      label: `${lbl} (n=${n.toLocaleString()})`,
+      data: norm ? raw.map(v => v / n * 100) : raw,
+      _raw: raw, _n: n,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl),
+      borderWidth: 1, borderRadius: 3,
+    };
+  });
+  mkChart(id, "bar", { labels, datasets }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: { label: ctx => {
+        const ds = ctx.dataset;
+        const c = ds._raw[ctx.dataIndex];
+        return `${ds.label}: ${c.toLocaleString()} (${pct(c / ds._n)} of stack)`;
+      } } },
+    },
+    scales: {
+      x: norm
+        ? { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "% of stack", color: th.text } }
+        : { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Repos", color: th.text } },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+  markNormalizable(id);
 }
 
-function renderCountryTransparencyChart(all) {
+function _ensureCountryStackSelect(selectId, statsId, stackLabels, onChange) {
+  const select = document.getElementById(selectId);
+  if (!select) return null;
+  const want = ["__all__", ...stackLabels].join("|");
+  const have = Array.from(select.options).map(o => o.value).join("|");
+  if (!select.options.length || want !== have) {
+    const prev = select.value;
+    const opts = [`<option value="__all__">All stacks</option>`].concat(
+      stackLabels.map(l => `<option value="${l}">${l}</option>`)
+    );
+    select.innerHTML = opts.join("");
+    if (prev && (prev === "__all__" || stackLabels.includes(prev))) select.value = prev;
+    if (!select.dataset.wired) {
+      select.addEventListener("change", onChange);
+      select.dataset.wired = "1";
+    }
+  }
+  return select;
+}
+
+function renderCountryTransparencyChart(all, stackLabels) {
   const th = getTheme();
   const canvasId = "chart-country-transparency";
-  const geo = all.filter(r => r._country);
+  const select = _ensureCountryStackSelect(
+    "country-transp-stack", "country-transp-stats", stackLabels || [],
+    () => renderCountryTransparencyChart(getFilteredRows(), stackLabels)
+  );
+  const stats = document.getElementById("country-transp-stats");
+  const pick = select ? select.value : "__all__";
+
+  let geo = all.filter(r => r._country);
+  if (pick && pick !== "__all__") geo = geo.filter(r => (r._stack || r.stack) === pick);
+  if (stats) stats.textContent = geo.length ? `${geo.length.toLocaleString()} resolved owners` : "no resolved owners";
   if (!geo.length) { destroyChart(canvasId); return; }
 
   // Per-country tier split (strong / medium / weak). Ignore `unresolved`:
@@ -2093,17 +2698,245 @@ function renderCountryTransparencyChart(all) {
   }));
 }
 
+function renderCountryTop5StrongChart(all, stackLabels) {
+  const th = getTheme();
+  const canvasId = "chart-country-top5-strong";
+  const select = _ensureCountryStackSelect(
+    "country-top5-stack", "country-top5-stats", stackLabels || [],
+    () => renderCountryTop5StrongChart(getFilteredRows(), stackLabels)
+  );
+  const stats = document.getElementById("country-top5-stats");
+  const pick = select ? select.value : "__all__";
+
+  let geo = all.filter(r => r._country);
+  if (pick && pick !== "__all__") geo = geo.filter(r => (r._stack || r.stack) === pick);
+  if (!geo.length) {
+    if (stats) stats.textContent = "no resolved owners";
+    destroyChart(canvasId);
+    return;
+  }
+
+  const MIN_N = 30;
+  const byCountry = new Map();
+  for (const r of geo) {
+    const c = r._country;
+    let row = byCountry.get(c);
+    if (!row) { row = { country: c, strong: 0, n: 0 }; byCountry.set(c, row); }
+    if ((r._geo_tier || "weak") === "strong") row.strong += 1;
+    row.n += 1;
+  }
+  const countries = [...byCountry.values()]
+    .filter(c => c.n >= MIN_N)
+    .map(c => ({ ...c, strongPct: c.strong / c.n * 100 }))
+    .sort((a, b) => b.strongPct - a.strongPct)
+    .slice(0, 5);
+
+  if (stats) {
+    const totalResolved = geo.length;
+    stats.textContent = countries.length
+      ? `${totalResolved.toLocaleString()} resolved owners · ${countries.length} countries shown`
+      : `only ${byCountry.size} countries, none met min ${MIN_N} owners`;
+  }
+  if (!countries.length) { destroyChart(canvasId); return; }
+
+  const color = pick && pick !== "__all__" ? stackColorForLabel(pick) : "#1565C0";
+  mkChart(canvasId, "bar", {
+    labels: countries.map(c => c.country),
+    datasets: [{
+      label: "Strong location share",
+      data: countries.map(c => c.strongPct),
+      _n: countries.map(c => c.n),
+      _strong: countries.map(c => c.strong),
+      backgroundColor: color + "cc",
+      borderColor: color,
+      borderWidth: 1,
+      borderRadius: 3,
+    }],
+  }, commonOpts({
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: ctx => {
+            const n = ctx.dataset._n[ctx.dataIndex];
+            const s = ctx.dataset._strong[ctx.dataIndex];
+            return `Strong: ${s.toLocaleString()} / ${n.toLocaleString()}  (${ctx.parsed.y.toFixed(1)}%)`;
+          },
+        },
+      },
+    },
+    scales: {
+      x: { ticks: { color: th.text }, grid: { display: false } },
+      y: { min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Strong-tier share", color: th.text } },
+    },
+  }));
+}
+
+// ── World-map choropleth ──────────────────────────────────────────────────
+// Canonical country names in `_country` are short forms (e.g. "United States",
+// "DR Congo"). The world-atlas TopoJSON uses slightly different names, so this
+// table bridges the ones that differ.
+const WORLDMAP_NAME_TO_TOPO = {
+  "United States": "United States of America",
+  "DR Congo": "Dem. Rep. Congo",
+  "Czech Republic": "Czechia",
+  "South Sudan": "S. Sudan",
+  "Bosnia and Herzegovina": "Bosnia and Herz.",
+  "Dominican Republic": "Dominican Rep.",
+  "Central African Republic": "Central African Rep.",
+  "Equatorial Guinea": "Eq. Guinea",
+  "Solomon Islands": "Solomon Is.",
+  "Tanzania": "United Republic of Tanzania",
+  "Serbia": "Republic of Serbia",
+  "Macedonia": "North Macedonia",
+  "Swaziland": "eSwatini",
+  "East Timor": "Timor-Leste",
+  "Ivory Coast": "Côte d'Ivoire",
+};
+let WORLDMAP_TOPO = null;        // cached TopoJSON features
+let WORLDMAP_FETCHING = null;    // in-flight promise
+
+async function loadWorldTopo() {
+  if (WORLDMAP_TOPO) return WORLDMAP_TOPO;
+  if (WORLDMAP_FETCHING) return WORLDMAP_FETCHING;
+  WORLDMAP_FETCHING = (async () => {
+    const res = await fetch("https://unpkg.com/world-atlas@2.0.2/countries-110m.json");
+    const topo = await res.json();
+    const ChartGeo = window.ChartGeo;
+    WORLDMAP_TOPO = ChartGeo.topojson.feature(topo, topo.objects.countries).features;
+    return WORLDMAP_TOPO;
+  })();
+  return WORLDMAP_FETCHING;
+}
+
+function renderWorldMap(all, stackLabels) {
+  const canvas = document.getElementById("chart-world-map");
+  const select = document.getElementById("worldmap-stack");
+  const minInput = document.getElementById("worldmap-min");
+  const stats = document.getElementById("worldmap-stats");
+  if (!canvas || !select || !window.ChartGeo) return;
+  if (!select.options.length || Array.from(select.options).map(o => o.value).join("|") !== stackLabels.join("|")) {
+    const prev = select.value;
+    select.innerHTML = stackLabels.map(l => `<option value="${l}">${l}</option>`).join("");
+    if (stackLabels.includes(prev)) select.value = prev;
+    if (!select.dataset.wired) {
+      select.addEventListener("change", () => renderWorldMap(getFilteredRows(), stackLabels));
+      minInput.addEventListener("input", () => renderWorldMap(getFilteredRows(), stackLabels));
+      select.dataset.wired = "1";
+    }
+  }
+  const stack = select.value || stackLabels[0];
+  const minRepos = Math.max(1, parseInt(minInput.value, 10) || 1);
+  loadWorldTopo().then(features => {
+    const th = getTheme();
+    const geo = all.filter(r => r._country && (r._stack || r.stack) === stack);
+    const counts = {};
+    geo.forEach(r => {
+      const topoName = WORLDMAP_NAME_TO_TOPO[r._country] || r._country;
+      if (!counts[topoName]) counts[topoName] = { n: 0, adopted: 0, country: r._country };
+      counts[topoName].n++;
+      if (r._adopted) counts[topoName].adopted++;
+    });
+    let totalCountries = 0, shownCountries = 0;
+    const data = features.map(f => {
+      const name = f.properties.name;
+      const c = counts[name];
+      let value = null;
+      if (c && c.n >= minRepos) {
+        value = c.adopted / c.n * 100;
+        shownCountries++;
+      }
+      if (c) totalCountries++;
+      return { feature: f, value };
+    });
+    if (stats) stats.textContent = `${shownCountries} of ${totalCountries} resolved countries shown (min ${minRepos} repos)`;
+    const existing = charts["chart-world-map"];
+    if (existing) { existing.destroy(); delete charts["chart-world-map"]; }
+    charts["chart-world-map"] = new Chart(canvas.getContext("2d"), {
+      type: "choropleth",
+      data: {
+        labels: features.map(f => f.properties.name),
+        datasets: [{
+          label: `Adoption rate — ${stack}`,
+          data,
+          outline: features,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        showOutline: true,
+        showGraticule: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: ctx => {
+                const name = ctx.raw.feature.properties.name;
+                const c = counts[name];
+                if (!c) return `${name}: not in corpus`;
+                if (c.n < minRepos) return `${c.country}: ${c.n} repos (below min)`;
+                const rate = (c.adopted / c.n * 100).toFixed(1);
+                return `${c.country}: ${c.adopted}/${c.n} agentic (${rate}%)`;
+              },
+            },
+          },
+        },
+        scales: {
+          projection: { axis: "x", projection: "equalEarth" },
+          color: {
+            axis: "x",
+            quantize: 7,
+            // Perceptually uniform ramp: pale yellow → orange → red → deep purple.
+            // 7-stop interpolation gives very distinct color buckets so 10% vs 70%
+            // are obvious at a glance.
+            interpolate: v => {
+              const stops = [
+                [255, 247, 188], // 0%   pale yellow
+                [254, 227, 145], // 17%
+                [254, 196,  79], // 33%  orange
+                [254, 153,  41], // 50%
+                [236,  112,  20], // 67%  deep orange
+                [204,   76,   2], // 83%  red-brown
+                [140,   45,   4], // 100% dark brown-red
+              ];
+              const t = Math.max(0, Math.min(1, v));
+              const idx = t * (stops.length - 1);
+              const lo = Math.floor(idx);
+              const hi = Math.min(stops.length - 1, lo + 1);
+              const f = idx - lo;
+              const r = Math.round(stops[lo][0] + (stops[hi][0] - stops[lo][0]) * f);
+              const g = Math.round(stops[lo][1] + (stops[hi][1] - stops[lo][1]) * f);
+              const b = Math.round(stops[lo][2] + (stops[hi][2] - stops[lo][2]) * f);
+              return `rgb(${r},${g},${b})`;
+            },
+            missing: th.grid || "#e8e8e8",
+            legend: { position: "bottom-right", align: "bottom", length: 200, width: 12 },
+          },
+        },
+      },
+    });
+  }).catch(err => {
+    console.warn("world-map load failed", err);
+    if (stats) stats.textContent = "map failed to load";
+  });
+}
+
 function renderGeography() {
   const all = getFilteredRows();
   const stackLabels = [...new Set(all.map(r => r._stack || r.stack))];
   const th = getTheme();
   const geo = all.filter(r => r._country);
 
+  // World map — choropleth, one stack at a time
+  renderWorldMap(all, stackLabels);
+
   // Country resolution (data-quality panel) — how many owner locations parsed, at what confidence
   renderCountryResolutionChart(all, stackLabels);
 
   // Country location transparency — per country, share of owners resolved via strong evidence
-  renderCountryTransparencyChart(all);
+  renderCountryTransparencyChart(all, stackLabels);
+  renderCountryTop5StrongChart(all, stackLabels);
 
   // World regions — horizontal grouped bars, ranked by combined adoption rate
   const candidateRegions = REGION_ORDER.filter(r => geo.some(row => row._region === r));
@@ -2256,30 +3089,62 @@ function renderGeography() {
     }));
   });
 
-  // MENA countries — per stack
-  buildCompareSlots("compare-mena-countries-stacks", stackLabels, (id, lbl) => {
-    const menaRows = geo.filter(r => (r._stack || r.stack) === lbl && r._is_mena);
-    if (!menaRows.length) return;
-    const menaCounts = {};
-    menaRows.forEach(r => {
-      if (!menaCounts[r._country]) menaCounts[r._country] = { n: 0, adopted: 0 };
-      menaCounts[r._country].n++;
-      if (r._adopted) menaCounts[r._country].adopted++;
+  // MENA countries — per stack. Country set is the INTERSECTION across all
+  // stacks so every slot shows the same count (apples-to-apples comparison).
+  // Each slot still plots its own stack's adoption rate.
+  const menaPerStack = {};
+  stackLabels.forEach(lbl => {
+    const counts = {};
+    geo.forEach(r => {
+      if (!r._is_mena) return;
+      if ((r._stack || r.stack) !== lbl) return;
+      if (!counts[r._country]) counts[r._country] = { n: 0, adopted: 0 };
+      counts[r._country].n++;
+      if (r._adopted) counts[r._country].adopted++;
     });
-    const menaStats = Object.entries(menaCounts)
-      .filter(([, v]) => v.n >= filters.menaMin)
-      .map(([c, v]) => ({ c, rate: v.adopted / v.n * 100, n: v.n }))
-      .sort((a, b) => a.rate - b.rate);
-    if (!menaStats.length) return;
+    menaPerStack[lbl] = counts;
+  });
+  const menaShared = stackLabels.length
+    ? Object.keys(menaPerStack[stackLabels[0]] || {}).filter(c =>
+        stackLabels.every(lbl => (menaPerStack[lbl][c]?.n || 0) >= filters.menaMin))
+    : [];
+  buildCompareSlots("compare-mena-countries-stacks", stackLabels, (id, lbl) => {
+    const counts = menaPerStack[lbl] || {};
+    const menaStats = menaShared
+      .map(c => {
+        const v = counts[c] || { n: 0, adopted: 0 };
+        return { c, rate: v.n ? v.adopted / v.n * 100 : null, n: v.n };
+      })
+      .sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
+    if (!menaStats.length) {
+      destroyChart(id);
+      const el = document.getElementById(id);
+      if (el && el.parentNode) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.style.cssText = "text-align:center;padding:1rem;font-size:.85rem";
+        p.textContent = `No MENA countries hit the min ${filters.menaMin} repos in every stack. Lower the "MENA min repos" slider in the sidebar to widen the intersection.`;
+        el.parentNode.replaceChild(p, el);
+      }
+      return;
+    }
     mkChart(id, "bar", {
       labels: menaStats.map(s => s.c),
       datasets: [{ label: "Adoption Rate", data: menaStats.map(s => s.rate),
         backgroundColor: stackColorForLabel(lbl) + "cc", borderColor: stackColorForLabel(lbl), borderWidth: 1, borderRadius: 3 }],
     }, commonOpts({ indexAxis: "y",
       plugins: { legend: { display: false },
-        tooltip: { callbacks: { label: ctx => `Rate: ${ctx.raw.toFixed(1)}% · n=${menaStats[ctx.dataIndex].n}` } } },
-      scales: { x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } }));
-  });
+        title: { display: true, color: th.text, font: { size: 11, weight: "normal" }, text: `${menaStats.length} countries shared across stacks · min ${filters.menaMin} repos each` },
+        tooltip: { callbacks: { label: ctx => {
+          const s = menaStats[ctx.dataIndex];
+          return s.rate == null ? `no data in this stack` : `Rate: ${s.rate.toFixed(1)}% · n=${s.n}`;
+        } } } },
+      scales: {
+        x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } },
+        y: { ticks: { color: th.text, autoSkip: false, font: { size: 10 } }, grid: { display: false } },
+      },
+    }));
+  }, { tall: true });
 
   // Country × Month cohort — per stack, rendered as sparkline small-multiples
   buildCompareSlots("compare-country-heatmap", stackLabels, (id, lbl) => {
@@ -2679,6 +3544,7 @@ function renderTimeSeries() {
   renderRecencyDepthChart(all, stackLabels);
   renderMonthlyNewAdoptersChart(all, stackLabels);
   renderCumulativeAdoptersChart(all, stackLabels);
+  renderAgeDelayHistogram(all, stackLabels);
   renderRetrofitVsGreenfieldChart(all, stackLabels);
   renderAdoptionMomentumChart(all, stackLabels);
   renderAuthoredDepthChart(all, stackLabels);
@@ -2866,6 +3732,70 @@ function retrofitBucket(days) {
   if (days <=  90) return "Normal (1–3mo)";
   if (days <= 365) return "Slow (3–12mo)";
   return "Retrofit (1y+)";
+}
+
+const AGE_DELAY_BINS = [
+  { label: "<1mo",    max: 30 },
+  { label: "1–3mo",   max: 90 },
+  { label: "3–6mo",   max: 180 },
+  { label: "6–12mo",  max: 365 },
+  { label: "1–2yr",   max: 730 },
+  { label: "2–3yr",   max: 1095 },
+  { label: "3yr+",    max: Infinity },
+];
+function ageDelayBinIndex(days) {
+  for (let i = 0; i < AGE_DELAY_BINS.length; i++) {
+    if (days <= AGE_DELAY_BINS[i].max) return i;
+  }
+  return AGE_DELAY_BINS.length - 1;
+}
+function renderAgeDelayHistogram(all, stackLabels) {
+  const canvas = document.getElementById("chart-age-delay-hist");
+  if (!canvas) return;
+  const th = getTheme();
+  const rows = all
+    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at)
+    .map(r => ({ stack: r._stack || r.stack, days: parseIsoDays(r._oldest_commit_at, r._first_signal_at) }))
+    .filter(r => r.days != null);
+  if (!rows.length) { destroyChart("chart-age-delay-hist"); return; }
+  const datasets = stackLabels.map(lbl => {
+    const srows = rows.filter(r => r.stack === lbl);
+    const n = srows.length || 1;
+    const counts = AGE_DELAY_BINS.map(() => 0);
+    srows.forEach(r => { counts[ageDelayBinIndex(r.days)]++; });
+    return {
+      label: `${lbl} (n=${srows.length.toLocaleString()})`,
+      data: counts.map(c => c / n * 100),
+      _raw: counts,
+      _n: srows.length,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl),
+      borderWidth: 1,
+      borderRadius: 3,
+    };
+  });
+  mkChart("chart-age-delay-hist", "bar", {
+    labels: AGE_DELAY_BINS.map(b => b.label),
+    datasets,
+  }, commonOpts({
+    plugins: {
+      legend: { position: "top", labels: { color: th.text, font: { size: 11 }, boxWidth: 10 } },
+      tooltip: {
+        callbacks: {
+          label: ctx => {
+            const n = ctx.dataset._raw[ctx.dataIndex];
+            const t = ctx.dataset._n;
+            const pctV = t ? (n / t * 100).toFixed(1) : "0";
+            return `${ctx.dataset.label.split(" (")[0]}: ${n.toLocaleString()} repos (${pctV}%)`;
+          },
+        },
+      },
+    },
+    scales: {
+      x: { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Delay between repo birth and first AI signal", color: th.text } },
+      y: { ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Share of stack's agentic repos", color: th.text } },
+    },
+  }));
 }
 
 function renderRetrofitVsGreenfieldChart(all, stackLabels) {
@@ -3169,10 +4099,19 @@ function renderDepth() {
   renderHistoryCoverageChart(all, stackLabels);
 
   // Framework adoption rate per stack (real data from package.json scans; JS/TS only).
+  // Floor: n >= 100 repos per framework to kill small-sample noise.
+  // Rank: top 18 by repo count (dominant frameworks, not by headline rate).
+  // Baseline: dashed vertical line = stack's overall adoption rate.
   const haveFrameworks = all.some(r => r._frameworks && r._frameworks.length);
+  const FW_FLOOR = 100;
+  const FW_TOP = 18;
   if (haveFrameworks) {
     buildCompareSlots("compare-ecosystem-stacks", stackLabels, (id, lbl) => {
-      const rows = all.filter(r => (r._stack || r.stack) === lbl && r._frameworks && r._frameworks.length);
+      const stackRows = all.filter(r => (r._stack || r.stack) === lbl);
+      const baseline = stackRows.length
+        ? stackRows.filter(r => r._adopted).length / stackRows.length * 100
+        : null;
+      const rows = stackRows.filter(r => r._frameworks && r._frameworks.length);
       if (!rows.length) return;
       const fwMap = {};
       rows.forEach(r => r._frameworks.forEach(f => {
@@ -3181,26 +4120,119 @@ function renderDepth() {
         if (r._adopted) fwMap[f].adopted++;
       }));
       const stats = Object.entries(fwMap)
-        .filter(([, v]) => v.n >= 5)
+        .filter(([, v]) => v.n >= FW_FLOOR)
         .map(([f, v]) => ({ f, n: v.n, rate: v.adopted / v.n * 100 }))
-        .sort((a, b) => a.rate - b.rate)
-        .slice(-18);
+        .sort((a, b) => b.n - a.n)
+        .slice(0, FW_TOP)
+        .reverse(); // reverse so largest sits at top of horizontal bar
       if (!stats.length) return;
       const color = stackColorForLabel(lbl);
       mkChart(id, "bar", {
-        labels: stats.map(s => `${s.f} (n=${s.n})`),
+        labels: stats.map(s => `${s.f} (n=${s.n.toLocaleString()})`),
         datasets: [{ label: "Adoption Rate", data: stats.map(s => s.rate),
           backgroundColor: stats.map(s => color + "cc"),
           borderColor: color, borderWidth: 1, borderRadius: 4 }],
-      }, commonOpts({ indexAxis: "y", plugins: { legend: { display: false },
+      }, commonOpts({ indexAxis: "y", plugins: {
+          legend: { display: false },
+          verticalRef: baseline != null ? {
+            value: baseline,
+            label: `stack avg ${baseline.toFixed(1)}%`,
+            color: "#E53935",
+          } : undefined,
           tooltip: { callbacks: { label: ctx => {
-            const s = stats[ctx.dataIndex]; return `${s.rate.toFixed(1)}%  (${Math.round(s.rate * s.n / 100)}/${s.n})`;
-          } } } },
-        scales: { x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Adoption rate", color: th.text } }, y: { ticks: { color: th.text, font: { size: 10 } }, grid: { display: false } } } }));
+            const s = stats[ctx.dataIndex];
+            const adopted = Math.round(s.rate * s.n / 100);
+            const vsAvg = baseline != null ? ` (${s.rate >= baseline ? "+" : ""}${(s.rate - baseline).toFixed(1)}pp vs stack avg)` : "";
+            return `${s.rate.toFixed(1)}%  (${adopted.toLocaleString()}/${s.n.toLocaleString()})${vsAvg}`;
+          } } },
+        },
+        scales: { x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Adoption rate", color: th.text } },
+                  y: { ticks: { color: th.text, font: { size: 10 } }, grid: { display: false } } },
+      }), [verticalRefLinePlugin]);
     }, { tall: true });
   } else {
     const host = document.getElementById("compare-ecosystem-stacks");
     if (host) host.innerHTML = '<p class="muted">No framework data in the uploaded CSVs. Framework columns are populated for JS/TS only (from package.json scans). Upload a JS/TS integrated CSV with the <code>frameworks</code> column to see this chart.</p>';
+  }
+
+  // Framework adoption dot plot — same top-18 slice, dot area ∝ repo count.
+  if (haveFrameworks) {
+    buildCompareSlots("compare-framework-dotplot-stacks", stackLabels, (id, lbl) => {
+      const stackRows = all.filter(r => (r._stack || r.stack) === lbl);
+      const baseline = stackRows.length
+        ? stackRows.filter(r => r._adopted).length / stackRows.length * 100
+        : null;
+      const rows = stackRows.filter(r => r._frameworks && r._frameworks.length);
+      if (!rows.length) return;
+      const fwMap = {};
+      rows.forEach(r => r._frameworks.forEach(f => {
+        if (!fwMap[f]) fwMap[f] = { n: 0, adopted: 0 };
+        fwMap[f].n++;
+        if (r._adopted) fwMap[f].adopted++;
+      }));
+      const stats = Object.entries(fwMap)
+        .filter(([, v]) => v.n >= FW_FLOOR)
+        .map(([f, v]) => ({ f, n: v.n, rate: v.adopted / v.n * 100 }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, FW_TOP);
+      if (!stats.length) return;
+      // Sort stats alphabetically so the y-axis reads top-to-bottom.
+      stats.sort((a, b) => b.n - a.n);
+      const maxN = Math.max(...stats.map(s => s.n));
+      const minR = 5, maxR = 26;
+      const scaleR = n => minR + (maxR - minR) * Math.sqrt(n / maxN);
+      const labels = stats.map(s => s.f);
+      const color = stackColorForLabel(lbl);
+      const bubbles = stats.map((s, i) => ({
+        x: s.rate,
+        y: i,
+        r: scaleR(s.n),
+        _n: s.n,
+        _rate: s.rate,
+        _f: s.f,
+      }));
+      mkChart(id, "bubble", {
+        datasets: [{
+          label: lbl,
+          data: bubbles,
+          backgroundColor: color + "88",
+          borderColor: color,
+          borderWidth: 1.5,
+        }],
+      }, commonOpts({
+        plugins: {
+          legend: { display: false },
+          verticalRef: baseline != null ? {
+            value: baseline,
+            label: `stack avg ${baseline.toFixed(1)}%`,
+            color: "#E53935",
+          } : undefined,
+          tooltip: { callbacks: {
+            title: items => items.length ? items[0].raw._f : "",
+            label: ctx => {
+              const d = ctx.raw;
+              const vsAvg = baseline != null ? ` (${d._rate >= baseline ? "+" : ""}${(d._rate - baseline).toFixed(1)}pp vs avg)` : "";
+              return [`${d._rate.toFixed(1)}%${vsAvg}`, `n=${d._n.toLocaleString()} repos`];
+            },
+          } },
+        },
+        scales: {
+          x: { min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Adoption rate", color: th.text } },
+          y: {
+            min: -0.5, max: stats.length - 0.5, reverse: true,
+            ticks: {
+              color: th.text, stepSize: 1,
+              font: { size: 10 },
+              callback: v => labels[v] || "",
+            },
+            grid: { color: th.grid },
+          },
+        },
+      }), [verticalRefLinePlugin]);
+    }, { tall: true });
+  } else {
+    const host = document.getElementById("compare-framework-dotplot-stacks");
+    if (host) host.innerHTML = '<p class="muted">No framework data in the uploaded CSVs. (JS/TS only, requires <code>frameworks</code> column.)</p>';
   }
 
   // Agent market share over time (already percent-based)
@@ -3471,7 +4503,7 @@ function buildSidebar() {
     html += `<label class="compare-filter-row"><input type="checkbox" class="sf-stack" value="${escHtml(lbl)}"${checked ? " checked" : ""}><span class="compare-stack-dot" style="background:${col}"></span>${escHtml(lbl)}</label>`;
     const hasAny = facets.categories.length || facets.frameworks.length || facets.languages.length || facets.ecosystems.length;
     if (hasAny) {
-      html += `<details class="compare-nested-group"><summary>↳ narrow by framework/category/language/ecosystem</summary>`;
+      html += `<details class="compare-nested-group"><summary>↳ narrow by framework/scope/language/ecosystem</summary>`;
       if (facets.languages.length) {
         html += `<div class="compare-nested-label">Language</div>`;
         facets.languages.forEach(l => {
@@ -3487,7 +4519,7 @@ function buildSidebar() {
         });
       }
       if (facets.categories.length) {
-        html += `<div class="compare-nested-label">Category</div>`;
+        html += `<div class="compare-nested-label">Scope</div>`;
         facets.categories.forEach(c => {
           const isSel = sub.category && sub.category.has(c);
           html += `<label class="compare-filter-row compare-nested-row"><input type="checkbox" class="sf-substack" data-stack="${escHtml(lbl)}" data-kind="category" value="${escHtml(c)}"${isSel ? " checked" : ""}> ${escHtml(c)}</label>`;
@@ -3557,6 +4589,14 @@ function buildSidebar() {
     html += `</details></div>`;
   }
 
+  // ── Hide Claude (global agent exclusion) ───────────────────────────────
+  html += `<div class="compare-filter-group"><h4>Agent exclusion</h4>
+    <label class="compare-filter-row" title="Removes Claude from agent charts and treats Claude-only repos as non-adopted everywhere.">
+      <input type="checkbox" id="sf-hide-claude"${filters.hideClaude ? " checked" : ""}> Hide Claude globally
+    </label>
+    <p class="muted" style="font-size:.75rem;margin:.25rem 0 0">Reveals the shape of adoption without the dominant agent. Time-series dates can't be perfectly re-attributed; repos whose only agent was Claude fall out naturally.</p>
+  </div>`;
+
   // ── Min repos per country ──────────────────────────────────────────────
   html += `<div class="compare-filter-group"><h4>Min repos per country <span id="sf-mincountry-val">${filters.minCountry}</span></h4>
     <input type="range" id="sf-mincountry" min="1" max="50" value="${filters.minCountry}" class="compare-range">
@@ -3604,6 +4644,11 @@ function buildSidebar() {
     filters.primaryAgents = checked.length ? new Set(checked) : null;
     scheduleRender();
   }));
+  const hideClaudeEl = document.getElementById("sf-hide-claude");
+  if (hideClaudeEl) hideClaudeEl.addEventListener("change", () => {
+    filters.hideClaude = hideClaudeEl.checked;
+    scheduleRender();
+  });
   const archEl = document.getElementById("sf-archived");
   if (archEl) archEl.addEventListener("change", () => { filters.archived = archEl.value; scheduleRender(); });
   const actEl = document.getElementById("sf-active90");
@@ -3623,6 +4668,7 @@ function escHtml(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;"
 // ── Active tab tracking ────────────────────────────────────────────────────────
 let activeTab = "overview";
 function renderActiveTab() {
+  renderHideClaudeBanner();
   if (activeTab === "overview")   renderOverview();
   else if (activeTab === "agents")     renderAgents();
   else if (activeTab === "geography")  renderGeography();
@@ -3631,6 +4677,22 @@ function renderActiveTab() {
   else if (activeTab === "depth")      renderDepth();
   // Attach per-chart PNG download + normalize + info toggles (idempotent).
   requestAnimationFrame(() => { attachDownloadButtons(); attachNormalizeButtons(); attachInfoButtons(); closeInfoPop(); });
+}
+function renderHideClaudeBanner() {
+  const host = document.getElementById("compare-dashboard");
+  if (!host) return;
+  let banner = document.getElementById("hide-claude-banner");
+  if (filters.hideClaude) {
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "hide-claude-banner";
+      banner.style.cssText = "background:#fff3cd;border:1px solid #ffd54f;color:#6b4e00;padding:.5rem .75rem;margin:0 0 1rem;border-radius:4px;font-size:.85rem";
+      banner.innerHTML = `<strong>Claude excluded.</strong> Agent charts omit Claude; repos whose only agent was Claude are treated as non-adopted. Time-series dates use the original first-signal (slight fuzziness on Claude-then-other repos).`;
+      host.insertBefore(banner, host.firstChild);
+    }
+  } else if (banner) {
+    banner.remove();
+  }
 }
 let _renderTimer = null;
 function scheduleRender() {
