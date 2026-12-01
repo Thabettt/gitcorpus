@@ -1,6 +1,9 @@
 # Trace pack 2026-11-15
 
-**Status:** built and replay-checked. **Not yet validated by labelling.** **Not frozen.**
+**Status:** built, replay-checked and frozen (2026-11-15). **Not yet validated by labelling.**
+**Superseded by [`2026-12-01`](trace-pack-2026-12-01.md)**, which corrects two builder bugs found
+later: 17 adjacent and watch rules filed under Aider, and rules for the same file that
+disagree on lifecycle (`.cursorrules`, OpenHands, Windsurf, Roo, Kilo, Brokk).
 **Schema:** v2, loaded by the lifecycle matcher (`detect.structured`, `detect.attribution`)
 **Files:** [`packs/2026-11-15.json`](../packs/2026-11-15.json), source [`packs/sources/2026-11-15/catalogue.json`](../packs/sources/2026-11-15/catalogue.json), [`baseline-mapping.csv`](../packs/sources/2026-11-15/baseline-mapping.csv)
 **Generator:** [`scripts/build_trace_pack_2026_11_15.py`](../scripts/build_trace_pack_2026_11_15.py). Never hand-edit the JSON; change the generator and build a new version.

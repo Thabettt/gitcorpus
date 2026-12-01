@@ -1145,7 +1145,10 @@ Examples:
 - `hello@sketch.dev`;
 - pre-transition Amazon Q CLI evidence;
 - retired standalone product fingerprints;
-- deprecated but supported compatibility paths.
+- compatibility paths kept after a rename.
+
+A fingerprint that today's product still reads, with a newer form preferred, is
+`deprecated` (§13.2), not historical. It counts as current presence.
 
 ### 20.3 Invalid rules do not become history
 
