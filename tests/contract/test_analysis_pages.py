@@ -769,3 +769,57 @@ def test_exports_include_country_names(clean):
 
     assert country_name("DE") == "Germany"
     assert "country_wealth" in {metric.key for metric in ANALYSIS_METRICS}
+
+
+def _post_country_backfill(client: TestClient, run_id: int, metrics: list[str]):
+    client.get("/analysis")  # issues the CSRF cookie
+    return client.post(
+        f"/analysis/{run_id}/country-backfill",
+        data={"csrf": client.cookies["gc_csrf"], "metric": metrics},
+        follow_redirects=False,
+    )
+
+
+def test_country_backfill_route_redirects_with_counts_and_keeps_metrics(clean, monkeypatch):
+    from serve import analysis as analysis_module
+
+    calls: list[int] = []
+
+    def fake_backfill(_engine, run_id):
+        calls.append(run_id)
+        return {"owners": 3, "fetched": 2, "resolved": 1, "updated": 4, "remaining": 0}
+
+    monkeypatch.setattr(analysis_module, "backfill_countries_exhaustive", fake_backfill)
+    response = _post_country_backfill(
+        make_client(clean), 77, ["agent_share", "not-a-metric", "adoption"]
+    )
+    assert response.status_code == 303
+    assert calls == [77]
+    location = response.headers["location"]
+    assert location.startswith("/analysis/77?")
+    assert "metrics_present=1" in location
+    assert "metrics=agent_share%2Cadoption" in location  # unknown keys dropped
+    assert "country_backfill=ok" in location
+    assert "owners=3" in location and "remaining=0" in location
+
+
+def test_country_backfill_route_surfaces_failures_instead_of_hiding_them(clean, monkeypatch):
+    from serve import analysis as analysis_module
+
+    def failing_backfill(_engine, _run_id):
+        raise RuntimeError("GitHub token rejected")
+
+    monkeypatch.setattr(analysis_module, "backfill_countries_exhaustive", failing_backfill)
+    response = _post_country_backfill(make_client(clean), 77, [])
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert "country_backfill=error" in location
+    assert "RuntimeError%3A+GitHub+token+rejected" in location
+    assert "metrics=" not in location  # nothing chosen, nothing kept
+
+
+def test_country_backfill_route_rejects_a_missing_csrf_token(clean):
+    client = make_client(clean)
+    client.get("/analysis")
+    response = client.post("/analysis/77/country-backfill", data={}, follow_redirects=False)
+    assert response.status_code == 403
