@@ -952,3 +952,44 @@ def test_detect_pr_commits_local_prefers_a_successful_fetch_over_the_snapshot(
     assert "resumed" not in result.note
     assert {(h.evidence["pr"], h.evidence["commit"]) for h in result.hits} == {(9, "c1")}
     assert read_pr_refs_snapshot(repo) == {9: _B_TIP}
+
+
+def test_detect_files_local_evaluates_schema_v2_structured_rules():
+    from detect.packs import load_pack_file
+
+    v2 = load_pack_file(Path(__file__).resolve().parents[2] / "packs" / "2026-11-15.json")
+    oids = {
+        "CLAUDE.md": "1" * 40,
+        ".github/workflows/ci.yml": "2" * 40,
+        ".github/workflows/review.yml": "3" * 40,
+        "docker-compose.yml": "4" * 40,
+        ".gitignore": "5" * 40,
+    }
+    blobs = {
+        ".gitignore": "",
+        "CLAUDE.md": "# guidance\n",
+        ".github/workflows/ci.yml": (
+            "jobs:\n  review:\n    steps:\n      - uses: the-pr-agent/pr-agent@main\n"
+        ),
+        # review.yml has no readable blob; the compose file is over the cap.
+        "docker-compose.yml": "x" * (v2.content_byte_limit + 1),
+    }
+
+    def handler(args):
+        if args[0] == "ls-tree":
+            return "".join(f"100644 blob {oid}\t{path}\n" for path, oid in oids.items())
+        if args[0] == "show":
+            return blobs.get(args[1][5:])
+        if "fetch" in args:
+            return ""
+        return None
+
+    result = detect_files_local(FakeRepo(handler), v2)
+    agents = {hit.agent for hit in result.hits}
+    assert {"Claude Code", "PR-Agent"} <= agents
+    assert all(hit.rule_id is not None for hit in result.hits)  # v2 hits carry rules
+    workflow = [h for h in result.hits if h.evidence.get("path") == ".github/workflows/ci.yml"]
+    assert workflow and workflow[0].forge == "local"
+    diagnostics = {(d["path"], d["kind"]) for d in result.stats["content_diagnostics"]}
+    assert (".github/workflows/review.yml", "fetch_failure") in diagnostics
+    assert ("docker-compose.yml", "parse_failure") in diagnostics
