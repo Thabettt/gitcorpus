@@ -1,5 +1,7 @@
 # Console Settings Page Implementation Plan
 
+> **Status check (2026-12-03):** Implemented (migration `0008`, 2026-10-03). `app_settings` has since gained `discovery_concurrency` (`0012`), `adaptive` (`0015`), `detect_concurrency` (`0017`) and `detect_token_mode` (`0024`), and the GraphQL batch default is 29 (since `0014`), not 20. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a `/settings` console page that persists and edits the run limits, request deadline, GraphQL batching knobs, and limiter concurrency in the database, and makes every new run honor them — so the per-run caps that were test guardrails become operator-controlled, with environment variables still able to pin any field.

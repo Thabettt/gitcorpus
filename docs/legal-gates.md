@@ -49,7 +49,7 @@ Rules:
 ## 5. Deletion, GDPR/CCPA purge window, PII minimization
 
 - [ ] `GET /repos/{o}/{r}` returning `404` (deleted or privatized) creates a tombstone in-run (`deleted_at` set, audit-log `repo.destroy`) and quarantines the row from serve.
-- [ ] Tombstoned rows are hard-purged after the retention window (proposed 30 days; confirm with legal review before serve).
+- [ ] Tombstoned rows are hard-purged after the retention window (proposed 30 days; confirm with legal review before serve). Status: `store.lifecycle.purge_tombstones` exists and is tested but is quarantined in `tests/quarantine_manifest.txt` — nothing calls it yet, so no purge runs today.
 - [ ] Access/erase requests: upstream via GitHub (`privacy@github`), local stored rows via the operator runbook within the same window.
 - [ ] PII minimization: no commit emails stored; only allowlisted repo/owner fields persisted; raw location strings kept only for geo resolution.
 

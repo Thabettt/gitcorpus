@@ -1,5 +1,7 @@
 # Feature Specification: gitcorpus — Continuous GitHub Repository Discovery Crawler
 
+> **Status check (2026-12-03):** Since it was frozen, discovery moved from REST search to GraphQL search (2026-10-08) and coding-agent detection was built (detection runs with `api`, `git` and `hybrid` sources, frozen trace packs, Analysis and Compare stacks). The other thesis tracks (FR-015–FR-022) beyond detection are not built. This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Feature Branch**: `001-gitcorpus`
 
 **Created**: 2026-09-29

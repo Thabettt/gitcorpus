@@ -1,5 +1,7 @@
 # Fast, zero-loss git-mode detection — design
 
+> **Status check (2026-12-03):** The "draft for review" status below is out of date: this design was implemented between 2026-10-17 and 2026-10-19 (see `../plans/2026-10-17-fast-zero-loss-detection.md`). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date:** 2026-10-17 · **Status:** draft for review · **Rollout decision:** stop run 93 (done) → implement + validate → one clean full run
 
 ## Context

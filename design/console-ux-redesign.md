@@ -1,5 +1,7 @@
 # Console UX Redesign — Flow and Interaction Design
 
+> **Status check (2026-12-03):** The navigation has moved on from §3: today it is a **New search** button plus three groups, Collect (Searches, Corpora, Library), Study (Detections, Analysis, Compare stacks) and Help & settings (Guide, System). The live phase list also gained "Saving details" between Fetching details and Applying filters. Keyboard shortcuts are `g` then `h`/`n`/`s`/`c`/`l`/`d`/`a`. This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-10-02. Status: **implemented 2026-10-03** (Phase 3; see `../docs/development-log.md`). This document remains the design record for the information architecture and interaction rules.
 **Companions**: `design/console-spec.md` (backend/route contract — still authoritative), `design/how-the-data-flows.md` (what the system does), `design/corpus-building-efficient-engineering.md` (limits and batching), `design/landscape-comparison.md` (why).
 **Scope**: information architecture and interaction design only. Styling is out of scope (current styling stays). No new GitHub behavior: every cost statement in the copy deck reflects what the backend already does or what the two queued plans (`2026-10-02-graphql-batch-engine.md`, `2026-10-02-console-settings.md`) add.

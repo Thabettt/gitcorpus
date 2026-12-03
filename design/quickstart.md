@@ -1,6 +1,6 @@
 # Quickstart: Golden-Org Validation Runbook
 
-**Date**: 2026-09-29 (updated 2026-10-08). Proves US1–US3 on fixtures/small scope before scaling tokens. Collect every output as review evidence. New? Read `how-the-data-flows.md` first — each step below maps to its stages.
+**Date**: 2026-09-29 (updated 2026-10-08; test paths re-checked 2026-12-03). Proves US1–US3 on fixtures/small scope before scaling tokens. Collect every output as review evidence. New? Read `how-the-data-flows.md` first — each step below maps to its stages.
 
 **The one-paragraph version**: this runbook is how you convince yourself the system works before spending real API allowance. It walks the four layers in order — discovery completeness on a known org, lifecycle on fixtures, enrichment/serve/geo on fixtures, and the throttle classifier — and names the evidence to record at each step. If all four pass, you can scale tokens and shards with a clear conscience.
 
@@ -82,12 +82,13 @@ pytest tests/unit/test_classifier.py tests/unit/test_request_with_retry.py -v
 
 All four steps green + audit_log shows per-request fields (FR-010) + SLO query returns `incomplete_results_ratio`, `422/403+429` rates, geo-unmatched rate. Paste outputs into the review; then scale tokens/shards per `plan.md` Scale/Scope.
 
-## Step 5 — Thesis tracks smoke (fixtures only, ~10 min) — DEFERRED (see tasks.md Phase 6)
+## Step 5 — Trace packs and attribution (fixtures only)
+
+Coding-agent detection and frozen trace packs are built (see the README's detection section). The fixture tests:
 
 ```bash
-pytest tests/unit/test_trace_packs.py -v
-# Expected (when the track ships): frozen pack validates (generic AGENTS.md down-weighted,
-# CONVENTIONS.md excluded), per-agent attribution correct on trace fixtures.
+pytest tests/unit/test_detect_packs.py tests/unit/test_trace_pack_validation.py tests/unit/test_detect_attribution.py -v
+# Expected: frozen packs validate and per-agent attribution is correct on trace fixtures.
 ```
 
-Evidence: frozen pack version recorded; corpus-frame config (`buckets`, `attrition: count`, `size_splits`, `study_window`) validates and round-trips through `POST /vsearch/run`. The full history/PR/inventory/crates/snowball/validation tracks (T040–T045) are parked; they exercise against fixtures when the thesis work resumes, not in this smoke pass.
+Evidence: frozen pack version recorded; corpus-frame config (`buckets`, `attrition: count`, `size_splits`, `study_window`) is accepted and round-trips through `POST /vsearch/run`. The remaining thesis tracks (BigQuery history, crates linkage, snowball, validation sampler) are not built.

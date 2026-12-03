@@ -4,7 +4,7 @@
 
 **Purpose of this document**: answer one operator question honestly — *"We finish a 39,000-repo run in 10 minutes and use barely half of our 5,000-point hourly allowance. How much faster can we go before GitHub pushes back, and can we make the client adapt instead of slamming into fixed walls?"* It records the audit of the current pipeline, the measured quota ledger, the hidden ceilings (including the ones GitHub does not advertise), what the wider engineering world does about this exact problem, a recommended adaptive design, and a risk verdict. Everything here was verified against this working tree and the recorded run bundles on 2026-10-09; GitHub's numbers were re-verified against the live docs the same day.
 
-**Status note**: this is an audit and a design study. **No code was changed.** Recommendations are ranked, line-level, and ready to schedule separately.
+**Status note**: this began as an audit and a design study; no code was changed by the audit itself. The recommendations were then implemented on 2026-10-09 to 10-11 (reset-anchored limiter window, point telemetry, the adaptive controller behind a settings toggle that defaults off, and pool-wide secondary-limit handling); §8 says which shipped and §11 records the live runs.
 
 ---
 

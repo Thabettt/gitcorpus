@@ -1,5 +1,7 @@
 # Agent-Use Detection (v1, API-only) Implementation Plan — Revised 2026-10-14
 
+> **Status check (2026-12-03):** Implemented 2026-10-14 as API-only detection v1. Since then: local-clone (`git`, 2026-10-16) and `hybrid` methods, schema-v2 trace packs (`2026-11-14` onward), the `content` channel, per-repo checkpoints for git/hybrid runs, and the four-account token pool. Routes moved: the options page is `/detections/from/{id}` (not `/runs/{id}/detect`), with `/partials/detections/{id}/estimate` and `/status`. Pack sources moved from `packs/patterns/` to `packs/sources/<version>/`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a `detect` run kind that scans a frozen find-run corpus through GitHub APIs only, detects coding-agent use across the papers' eight channels with per-agent selection, stores per-repo/per-agent/per-channel evidence, and exposes options, list, and detail pages in the console.

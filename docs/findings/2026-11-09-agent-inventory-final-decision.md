@@ -1,5 +1,7 @@
 # Definitive Agent Inventory Decision
 
+> **Status check (2026-12-03):** Superseded by the re-audit in [`2026-11-13-agent-pack-reaudit.md`](2026-11-13-agent-pack-reaudit.md), which became pack `2026-11-14` (78 active families, not the 90 agents proposed here). Current packs: [`../trace-packs.md`](../trace-packs.md). This is a dated record; for the current state see the [README](../../README.md).
+
 **Status:** final research decision  
 **Date:** 2026-11-09  
 **Decision owner:** GitCorpus research  

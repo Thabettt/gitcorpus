@@ -1,5 +1,7 @@
 # gitcorpus Console Implementation Plan (overnight run)
 
+> **Status check (2026-12-03):** Since this plan ran, the console gained detection, Analysis, Compare stacks and the Guide, and the migration chain now runs to `0027`. This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 > **Status: executed 2026-10-01 → 2026-10-03** (batches B1–B10 + one fix wave). This file is the plan of record; outcomes, rulings R32–R58, and verification numbers live in `../docs/development-log.md`. Two plan details were superseded during execution and are corrected inline: the console migration is `0003` (R38) and the CSS is hand-rolled (R46). Later console work (2026-10-06/07) added a sixth run status (`cancelled`, shown as Stopped and resumable), live progress columns, and the run-page Stop and Save-filter actions; `console-spec.md` is authoritative for those.
 >
 > **For the executor (me):** execute the batch queue below with subagent-driven development — fresh implementer per batch, task review, fix loop, commit, ledger. Briefs quote exact task text/interfaces. Do not stop between batches; the operator is asleep and instructed a continuous run.

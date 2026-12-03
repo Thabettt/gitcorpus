@@ -1,10 +1,10 @@
 # How the Data Flows (read this first if you're new)
 
-**Date**: 2026-09-29 (updated 2026-10-08). Companion to `spec.md`, `contracts/search-api.md`, and `findings/06-exhaustive-parameters.md`. No prior GitHub API knowledge assumed — every concept is introduced where it's first used.
+**Date**: 2026-09-29 (updated 2026-10-08; checked against the code 2026-12-03). Companion to `spec.md`, `contracts/search-api.md`, and `findings/06-exhaustive-parameters.md`. No prior GitHub API knowledge assumed — every concept is introduced where it's first used.
 
 **The document set** (read together — what it does, how fast it can go, why it exists, and what else is out there):
 - This document — what gitcorpus does and the stages data passes through.
-- `corpus-building-efficient-engineering.md` — GitHub's rate meters, the math of what is findable vs. savable, the legal limits, and the designed batching engine.
+- `corpus-building-efficient-engineering.md` — GitHub's rate meters, the math of what is findable vs. savable, the legal limits, and the batching engine (now built).
 - `gitcorpus-vs-seart.md` — how gitcorpus compares to SEART GitHub Search, where each wins, and why gitcorpus fits this project's thesis work.
 - `landscape-comparison.md` — the full adjacent-tool landscape and the capability gap that justifies the build.
 
@@ -14,10 +14,10 @@ You describe what you want in a filter file and click **Find**. gitcorpus checks
 
 ## Cast of characters (the only 5 things you must know)
 
-- **GitHub search** (`GET /search/repositories`): the front door. You send one text string (`q`) with filters inside it (e.g. `language:rust stars:>100`) and get back *thin* repo records: name, description, stars, language, dates, plus a `score`. It returns at most 100 per page and 1000 per query, allows ~30 requests/minute per token, and silently treats typos as plain words instead of erroring. Full reference: `findings/01-search-repos-parameters.md`.
-- **Hydration** (`GET /repos/{owner}/{repo}`, or one batched GraphQL request for up to 20 repos): asking for one repo's *full* record — topics, license, exact counts, flags, dates, language bytes. Costs 1 REST call per repo from a separate budget (5,000/hr per token), or one batched GraphQL call per 20 from the points budget; if a repo fails inside a batch, only that repo falls back to REST. Unchanged repos can be re-fetched nearly free via caching headers (ETag).
+- **GitHub search**: the front door. You send one text string (`q`) with filters inside it (e.g. `language:rust stars:>100`) and get back *thin* repo records: name, description, stars, language, dates. It returns at most 100 per page and 1,000 per query, and silently treats typos as plain words instead of erroring. gitcorpus sends `q` to GitHub's GraphQL `search` connection, which is paid from the GraphQL points meter; the REST endpoint (`GET /search/repositories`, ~30 requests/minute per token) is no longer used by discovery. Full reference: `findings/01-search-repos-parameters.md`.
+- **Hydration** (one batched GraphQL request for 29 repos by default, adjustable 1–50, or `GET /repos/{owner}/{repo}` when batching is off): asking for one repo's *full* record — topics, license, exact counts, flags, dates, language bytes. Costs one batched GraphQL call per batch from the points budget, or 1 REST call per repo from the core budget (5,000/hr per token); if a repo fails inside a batch, only that repo falls back to REST. Unchanged repos can be re-fetched nearly free via caching headers (ETag).
 - **Virtual filters**: filters GitHub never built (`has_dockerfile`, `min_commits`, `owner_country`). gitcorpus computes them itself per repo, after hydration.
-- **Enrichment**: extra detail fetched per repo beyond the full record — language byte breakdowns, file trees, releases, funding links, discussions. Each costs calls, so it's spent only on repos that survived filtering.
+- **Enrichment**: extra detail fetched per repo beyond the full record. Today that is owner country, Dockerfile presence (file trees), commit counts and language bytes. Each costs calls, so it's spent only where a filter or the results need it.
 - **Run bundle**: the saved artifact of one Find — your filters + when it ran + what GitHub said + final results. It's how a second device replays your search and how a thesis proves what was measured.
 
 ## The journey, stage by stage
@@ -41,7 +41,7 @@ The validated `q` goes to GitHub's GraphQL search, in two phases. First a batche
 
 ### Stage 3 — Hydration (thin → full, only for candidates)
 
-Each surviving match gets its full record — batched by default (up to 20 aliased repos per GraphQL request, bounded concurrency, per-repo REST fallback when one node fails) on a budget separate from search. This is the most expensive stage per repo, so two economies apply: unchanged repos revalidate nearly free (ETag → `304`), and enrichment never starts for repos that later fail virtual filters. A repo renamed since discovery is followed (`301`); a deleted/privatized one becomes a recorded tombstone, not a crash. The same batch already carries the commit count and primary-language bytes, so those filters cost no extra calls.
+Each surviving match gets its full record — batched by default (29 aliased repos per GraphQL request by default, bounded concurrency, per-repo REST fallback when one node fails) on a budget separate from search. This is the most expensive stage per repo, so two economies apply: unchanged repos revalidate nearly free (ETag → `304`), and enrichment never starts for repos that later fail virtual filters. A repo renamed since discovery is followed (`301`); a deleted/privatized one becomes a recorded tombstone, not a crash. The same batch already carries the commit count and primary-language bytes, so those filters cost no extra calls.
 
 ### Stage 4 — Virtual filters (gitcorpus's own screening room)
 
@@ -49,15 +49,15 @@ Now the filters GitHub can't express run per repo, cheapest first: values alread
 
 ### Stage 5 — Enrichment (detail only for survivors)
 
-Only repos passing every filter get enriched: language byte breakdowns, releases, funding links, discussions, Scorecard linkage. Rules that keep this stage cheap: one file-tree call covers all path questions; GraphQL batches only where one query replaces three or more REST calls; identical files across repos are fetched once by content hash; package data comes from zero-token mirrors (ecosyste.ms, deps.dev) before paid GitHub calls. Nothing here is fetched for display you won't show.
+What is enriched today: owner country (Stage 6), Dockerfile presence, commit counts and language bytes; the last two mostly ride the hydration batch. Rules that keep this stage cheap: one file-tree call covers all path questions, and GraphQL batches are used where one query replaces several REST calls. Releases, funding links, discussions, Scorecard linkage and the zero-token package mirrors (ecosyste.ms, deps.dev) were designed for this stage but are not wired. Nothing here is fetched for display you won't show.
 
 ### Stage 6 — Geo resolve (free text → country, honestly)
 
-Owner `location` is unstructured human text ("🇩🇪 Berlin", "Lagos", "🌍 remote", often empty). The pipeline from `findings/06-exhaustive-parameters.md §6.1`: flag emojis decode directly to country codes (deterministic, free); text is normalized and split ("Berlin / NYC" → two candidates); an offline city→country gazetteer resolves cities with zero calls; a country-alias table catches variants ("USA", "Nederland"); only the residue touches a geocoder, cached forever by normalized string; weak hints (domain endings, timezones) break ties only. Every result stores `{country_iso, confidence, raw_location}` plus an explicit unmatched bucket — an honest unknown beats a confident wrong answer, and downstream filters threshold on confidence.
+Owner `location` is unstructured human text ("🇩🇪 Berlin", "Lagos", "🌍 remote", often empty). The pipeline from `findings/06-exhaustive-parameters.md §6.1`: flag emojis decode directly to country codes (deterministic, free); text is normalized and split ("Berlin / NYC" → two candidates); an offline city→country gazetteer resolves cities with zero calls; a country-alias table catches variants ("USA", "Nederland"); weak hints (such as blog domain endings) break ties only. Results are cached by normalized string in `geo_cache`. The resolver has a hook for an online geocoder, but runs do not pass one, so resolution is offline today; what the offline rules can't place stays unmatched. Owners with no stored location are fetched from GitHub only when a country filter needs them. Every result stores `{country_iso, confidence, raw_location}` plus an explicit unmatched bucket — an honest unknown beats a confident wrong answer, and downstream filters threshold on confidence.
 
 ### Stage 7 — Merge + cache (one result set, many devices)
 
-Survivors merge by immutable repo `id` (never by name — names change on rename/transfer), so the same filter file run on two laptops produces unionable, dedupe-safe sets. The merged set caches under `filter_hash` briefly: an identical Find minutes later costs zero GitHub calls. Owner geo resolves cache by owner id across repos.
+Survivors merge by immutable repo `id` (never by name — names change on rename/transfer), so the same filter file run on two laptops produces unionable, dedupe-safe sets. Results are stored under `filter_hash`. The JSON API (`GET /vsearch/repos`) keeps a result in memory for 120 seconds, so an identical request inside that window costs zero GitHub calls, and the latest finished run for a filter can be replayed (`GET /vsearch/runs/{filter_hash}`) without calling GitHub. Owner geo results are stored on the owner row and reused across repos.
 
 ### Stage 8 — Display (cards with provenance)
 
@@ -65,24 +65,24 @@ Each card shows enriched metadata + virtual-filter badges + owner country with c
 
 ### Stage 9 — Bundle and export (the replayable artifact)
 
-The run persists `{filter_hash, ran_at, api_version, total_count, incomplete_flags}` plus the raw upstream JSON per repo. `GET .../export` downloads it (JSON + CSV). Byte-identical reproduction comes from this bundle — re-running the same file later may drift (stars move, repos vanish) and the bundle is what explains the diff. For the thesis, this bundle *is* the replication package's raw layer.
+The run persists `{filter_hash, ran_at, api_version, total_count, incomplete_flags}` and a per-repo snapshot in `run_items`, and writes a bundle under `runs/<filter_hash>/<run_id>/`: `bundle.json` (whose items carry the raw upstream JSON per repo), `corpus.csv`, and `detections.csv` after detection. `GET /runs/{id}/export` downloads it as `json`, `csv`, `detections`, `detections-json` or `comparison`. Byte-identical reproduction comes from this bundle — re-running the same file later may drift (stars move, repos vanish) and the bundle is what explains the diff. For the thesis, this bundle *is* the replication package's raw layer.
 
 ## The exhaustive run (when bounded isn't enough) — still live-only
 
-Everything above is the per-Find live flow. For exhaustive coverage the *same* live run scales up: sharded date-range discovery plus ID-cursor backfill into the within-run working set (`spec.md` US1/US2, `design` scheduler/store stages), all executed on the go at `ran_at`. There is no second background path, no watermarks, no tails. A bounded Find answers "top matches right now"; an exhaustive run answers "everything matching right now, fetched live." If it hits the run deadline or is stopped mid-flight it ends gracefully as partial or stopped and stays resumable — in-flight shards are left pending, and transient page failures retry inline; a shard that still can't finish is marked incomplete rather than aborting the run. Both feed the same display and bundle stages.
+Everything above is the per-Find live flow. For exhaustive coverage the *same* live run scales up: more date-range shards and higher caps (the corpus-build preset), all executed on the go at `ran_at`. (An ID-cursor `since` backfill was designed for this, and its scanner exists, but its runner is quarantined and not reachable from the console.) There is no second background path, no watermarks, no tails. A bounded Find answers "top matches right now"; an exhaustive run answers "everything matching right now, fetched live." If it hits the run deadline or is stopped mid-flight it ends gracefully as partial or stopped and stays resumable — in-flight shards are left pending, and transient page failures retry inline; a shard that still can't finish is marked incomplete rather than aborting the run. Both feed the same display and bundle stages.
 
 ## Optional epilogue: cloning (never required)
 
-Fetching never clones. If you want code on disk — for the thesis detection stage or just to read offline — the Clone control takes a count (slider + digit input, top-N by current sort) and a mode (shallow, file-only, or windowed-log), previews the disk estimate from stored sizes, warns on low disk, then clones into `clones/{run_hash}/`. Retries skip finished repos; progress lands in run metadata. Zero clones is a complete, valid run — cloning is an epilogue for later stages, not part of the Find.
+Fetching never clones. If you want code on disk — for the thesis detection stage or just to read offline — the Clone control takes a count (top-N by current sort) and a mode (`shallow`, `file_only` or `windowed`), previews the disk estimate from stored sizes, warns on low disk, then clones into `clones/<filter_hash>/<run_id>/<owner__repo>/`. (Detection runs with the `git` or `hybrid` source make their own clones; that is separate from this control.) Retries skip finished repos; progress lands in run metadata. Zero clones is a complete, valid run — cloning is an epilogue for later stages, not part of the Find.
 
 ## Thesis-corpus worked example (Rust adoption study)
 
-Filters: `language:rust fork:false pushed:>2024-09-29` + virtual `min_commits: 100, min_loc: 5000` + frame `{buckets, attrition: count, size_splits, study_window}`. Find runs the live flow above; survivors then enter the thesis tracks in build order: frozen trace-pack applied (guidance content fetched, generic weights, exclusions) → windowed commit history (BigQuery primary, adoption-date + ratios) → PR channel (branch/label/outcome, Codex rule) → file inventory (list + `.gitignore` scan, two-clone strategy) → crates.io linkage → Egypt snowball (seed → frontier → fallback) in parallel → validation sampler exports n=400 with κ + Chapman. Raw upstream JSON per repo is stored throughout — that store *is* the replication package's raw layer, and the frozen pack + frame config in the bundle is what makes the Rust numbers comparable with the other five stacks.
+Filters: `language:rust fork:false pushed:>2024-09-29` + virtual `min_commits: 100, min_loc: 5000` + frame `{buckets, attrition: count, size_splits, study_window}`. Find runs the live flow above. Detection is built: a detection run applies a frozen trace pack to a finished search (API, `git` or `hybrid` source), and Analysis and Compare stacks report on it. The rest of this paragraph is the original thesis plan; BigQuery history, crates.io linkage, the Egypt snowball and the validation sampler are not built. Planned order: frozen trace-pack applied (guidance content fetched, generic weights, exclusions) → windowed commit history (BigQuery primary, adoption-date + ratios) → PR channel (branch/label/outcome, Codex rule) → file inventory (list + `.gitignore` scan, two-clone strategy) → crates.io linkage → Egypt snowball (seed → frontier → fallback) in parallel → validation sampler exports n=400 with κ + Chapman. Raw upstream JSON per repo is stored throughout — that store *is* the replication package's raw layer, and the frozen pack + frame config in the bundle is what makes the Rust numbers comparable with the other five stacks.
 
 ## Where to go next
 
 - Run it: `quickstart.md` (golden-org validation with evidence to record).
-- Build it: `tasks.md` T001→T039, tests-first per story.
+- Build history: `tasks.md` T001→T039 (the original task list).
 - Settle behavior: `contracts/search-api.md` (params, translation table, errors).
 - Understand any attribute: `findings/06-exhaustive-parameters.md` (the master matrix).
 - Know the limits: `findings/05-research-gaps.md` (what breaks, audited).

@@ -1,5 +1,7 @@
 # gitcorpus Efficiency Audit — Report, Savings Model, and Plan Index
 
+> **Status check (2026-12-03):** Audit report. Its five companion plans were executed on 2026-10-01. Many paths it measured (REST search, shard planner, batch size 20) have since been replaced or retuned. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date:** 2026-10-01
 **Scope:** every tracked source file (61 Python files under `src/`, all migrations, templates, static assets, configs) plus docs/tests for semantics.
 **Nature:** read-only audit; findings verified against source line-by-line. No code changed.

@@ -1,5 +1,7 @@
 # Test and Tooling Hardening Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the quality-hardening program (2026-10-02). The quarantine manifest now lists `run_since_scan`, `purge_tombstones` and `bootstrap_copy`; mypy still gates `lib`, `limiter`, `store` and `scheduler`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Centralize the duplicated DB fixtures, make the test suite independent of the launch directory, remove the wall-clock flake assertions, cover the extractable `app.js` helpers with Node tests, quarantine and test the intentionally-unwired surface, add a scoped mypy baseline, enforce the core-never-imports-`serve` boundary, and record the new gates in the development log.

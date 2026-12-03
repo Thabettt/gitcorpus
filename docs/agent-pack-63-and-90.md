@@ -1,7 +1,14 @@
 # Coding-agent pack inventory: 63 → 90
 
-**Status:** reference inventory for the next pack  
-**Current pack:** [`packs/2026-10-19.json`](../packs/2026-10-19.json)  
+**Status:** superseded planning inventory (written when `2026-10-19` was the newest pack)  
+**Pack it described:** [`packs/2026-10-19.json`](../packs/2026-10-19.json)  
+
+> **Superseded.** The "63 → 90" plan was not built as written. The next pack, `2026-11-14`, came
+> out of the re-audit in [`findings/2026-11-13-agent-pack-reaudit.md`](findings/2026-11-13-agent-pack-reaudit.md):
+> 108 catalogued families, 78 of them active coding agents (86 selectable). `2026-11-15` and
+> `2026-12-01` (the newest) build on it. For current packs, counts and channels, read
+> [`trace-packs.md`](trace-packs.md). In this page, "current" means the `2026-10-19` pack.
+
 **Addition source:** [`2026-11-09-agent-inventory-final-decision.md`](findings/2026-11-09-agent-inventory-final-decision.md)  
 **Counts:** 63 current + 27 add-now families = **90 agents**. The 3 watch-tier families, 5 adjacent layers, 5 depth deltas, and the negative control are intentionally outside the 90.
 

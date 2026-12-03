@@ -1,5 +1,7 @@
 # Agent-Detection Execution Report — 2026-10-14 overnight session
 
+> **Status check (2026-12-03):** Execution record from 2026-10-14. Paths have moved since: pack sources are under `packs/sources/<version>/` (not `packs/patterns/`), and the detection options page is `/detections/from/{id}`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Plan:** `docs/superpowers/plans/2026-10-02-agent-detection.md` (revised 2026-10-14)
 **Spec:** `docs/superpowers/specs/2026-10-02-agent-detection-design.md` (revised 2026-10-14)
 **Base:** `18a3ba1` (preflight-complete) · **Feature head:** `9224641` · **All work committed locally on `main`; nothing pushed.**

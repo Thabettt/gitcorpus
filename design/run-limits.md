@@ -1,18 +1,18 @@
 # Run Limits (what they are, what backs them, and how to set them)
 
-**Date**: 2026-10-04 (updated 2026-10-08 for the GraphQL discovery engine). Companions: `corpus-building-efficient-engineering.md` (the meters), `console-ux-redesign.md` §4.9 (the page), `docs/environment.md` (operations), `../docs/superpowers/plans/2026-10-02-console-settings.md` (the implementation plan). Platform numbers re-verified 2026-10-04 against GitHub's docs.
+**Date**: 2026-10-04 (updated 2026-10-08 for the GraphQL discovery engine; field list re-checked against the code 2026-12-03). Companions: `corpus-building-efficient-engineering.md` (the meters), `console-ux-redesign.md` §4.9 (the page), `docs/environment.md` (operations), `../docs/superpowers/plans/2026-10-02-console-settings.md` (the implementation plan). Platform numbers re-verified 2026-10-04 against GitHub's docs.
 
-**Purpose of this document**: the Limits page (`/settings`, System → Limits) has nine fields. Until now, nobody had written down where their values come from — the defaults were inherited from the console build, the bounds were round ceilings, and the "maximum" preset pushed every dial to its limit at once, which is not an operating point any real run should use. This file derives each limit from the rate budget, defines three coherent presets, and states the rules that keep a run from being configured into nonsense.
+**Purpose of this document**: the Limits page (`/settings`, System → Limits) has twelve fields: the nine below that bound a search run, plus three newer controls listed after them (adaptive pacing, detection workers, detection token mode). When this file was written, nobody had written down where their values come from — the defaults were inherited from the console build, the bounds were round ceilings, and the "maximum" preset pushed every dial to its limit at once, which is not an operating point any real run should use. This file derives each limit from the rate budget, defines three coherent presets, and states the rules that keep a run from being configured into nonsense.
 
 ---
 
 ## The one-paragraph version
 
-A run's size is bounded by three things: GitHub's meters (search 30/min, core 5,000/hr, GraphQL 5,000 points/hr per token), GitHub's anti-abuse ceilings (100 concurrent requests shared across REST and GraphQL; 900/2,000 points per minute), and the wall-clock deadline. The Limits page controls how much of those budgets one run may spend. The right values are not "as high as possible" — they are a coherent operating point where discovery, saving, and checking all fit inside the deadline with headroom. The defaults are the interactive point (minutes, laptop-friendly). The old "maximum" preset was replaced with a **corpus-build** preset: 1,000 slices, 100,000 repos at each stage, 24-hour deadline, batching on, 32 concurrent (lower it to 20 in practice — see §4's 2026-10-10 update), 32 discovery workers — about three hours of real budget on one token, so it finishes rather than aborting incomplete.
+A run's size is bounded by three things: GitHub's meters (search 30/min, core 5,000/hr, GraphQL 5,000 points/hr per token), GitHub's anti-abuse ceilings (100 concurrent requests shared across REST and GraphQL; 900/2,000 points per minute), and the wall-clock deadline. The Limits page controls how much of those budgets one run may spend. The right values are not "as high as possible" — they are a coherent operating point where discovery, saving, and checking all fit inside the deadline with headroom. The defaults are the interactive point (minutes, laptop-friendly). The old "maximum" preset was replaced with a **corpus-build** preset: 1,000 slices, 100,000 repos at each stage, 24-hour deadline, batching on, 32 concurrent (lower it to 20 in practice — see §4's 2026-10-10 update), 32 discovery workers, 64 detection workers, adaptive off — about three hours of real budget on one token, so it finishes rather than aborting incomplete.
 
 ---
 
-## 1. The nine fields, in plain words
+## 1. The fields, in plain words
 
 | Field (code name) | Plain label | Default | Allowed (bounds) | What it bounds |
 |---|---|---|---|---|
@@ -25,6 +25,14 @@ A run's size is bounded by three things: GitHub's meters (search 30/min, core 5,
 | `graphql_batch_size` | Repos per batch | 29 | 1–50 | Aliases per GraphQL query; larger batches mean fewer requests but more timeout risk |
 | `limiter_max_concurrent` | Simultaneous requests | 10 | 1–100 | In-flight requests per endpoint/token |
 | `discovery_concurrency` | Discovery workers | 32 | 1–64 | Discovery pages fetched in parallel (one GraphQL connection each) |
+
+Three more controls sit on the same page:
+
+| Field (code name) | Plain label | Default | Allowed | What it controls |
+|---|---|---|---|---|
+| `adaptive` | Adaptive request pacing | off | on/off | Lets the adaptive controller resize the in-flight window and batch size during hydration (`runtime-audit-and-adaptive-control.md`) |
+| `detect_concurrency` | Detection workers | 32 | 1–64 | Repos a detection run inspects in parallel |
+| `detect_token_mode` | API detection credentials | `single` | `single` / `pool4` | `single` uses the first configured token; `pool4` needs exactly four tokens in `GITHUB_TOKENS` and checks they belong to four distinct GitHub accounts before each API detection run |
 
 **Two numbers, two jobs.** The *Allowed* column is a fence — the most the field will accept, there to stop typos and keep a run sane. The *Default* column is where the app starts. Neither is a recommendation for a big run; the presets in §5 are. The old "maximum" preset confused the three by pushing every field to its fence at once.
 
@@ -99,7 +107,7 @@ The lesson is not "batch size" — discovery at 32 was clean in every run; hydra
 | Preset | shards | candidates | hydrate | enrich | deadline | batch | size | concurrent | discovery | Use when |
 |---|---|---|---|---|---|---|---|---|---|---|
 | **Interactive (default)** | 10 | 500 | 200 | 100 | 3,600 | on | 29 | 10 | 32 | Exploring a filter; results in minutes |
-| **Corpus build (the button)** | 1,000 | 100,000 | 100,000 | 100,000 | 86,400 | on | 29 | 32 | 32 | A real corpus on one token, overnight (~3 h of budget) |
+| **Corpus build (the button)** | 1,000 | 100,000 | 100,000 | 100,000 | 86,400 | on | 29 | 32 | 32 | A real corpus on one token, overnight (~3 h of budget). The button also sets detection workers to 64 and adaptive off |
 | **Multi-token scale-up (documented, no button)** | 10,000 | 1,000,000 | 1,000,000 | 1,000,000 | 86,400 | on | 29 | 10/token | 32 | Only with 5–10 tokens; single-token 1M runs exceed the deadline and abort incomplete |
 
 The **corpus-build preset replaced the old "maximum" preset** (which set every field to its upper bound: 10,000 shards, 1M everywhere, 100 concurrent). That preset was internally contradictory — it set the concurrency to the ceiling the page warns against, spent hours on shard planning that the candidate cap then threw away, and produced a run that could not finish inside its own deadline on one token. **Update (2026-10-10):** the corpus row's `32` concurrent is the preset's shipped value; live runs showed 32 trips GitHub's secondary limit within seconds of hydration starting. Load the preset, then set **concurrent to 20** (see the measured update in §4). Runs 29–30 then ran clean at concurrency 17.
@@ -131,4 +139,4 @@ The **corpus-build preset replaced the old "maximum" preset** (which set every f
 - The meters in depth: `corpus-building-efficient-engineering.md`.
 - The page's UX rules: `console-ux-redesign.md` §4.9.
 - Operations (env pinning, corpus profile): `../docs/environment.md`.
-- Implementation: `src/store/settings.py` (defaults), `src/serve/settings_spec.py` (bounds + preset), `src/serve/settings.py` (page + audit).
+- Implementation: `src/store/settings.py` (defaults), `src/serve/settings_spec.py` (bounds + preset), `src/serve/settings.py` (page + audit), `src/serve/templates/settings.html` (the page).

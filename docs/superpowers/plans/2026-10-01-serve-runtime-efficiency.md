@@ -1,5 +1,7 @@
 # Serve Runtime Efficiency Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the 2026-10-01 efficiency pass. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Bound the payload cache and collapse duplicate crawls, stop interactive searches queueing behind bulk runs, cut per-poll and per-page DB round trips, fix the `run_items` index/deep-page cost, stream exports instead of buffering whole runs, and batch audit writes while parsing each response body once.
