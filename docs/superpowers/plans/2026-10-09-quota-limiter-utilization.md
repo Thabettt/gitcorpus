@@ -1,5 +1,7 @@
 # Quota Utilization and Limiter Correctness Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-10: batch default 29 and hydration concurrency up to 32 are the current defaults. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Convert the unused half of the 5,000-point GraphQL meter into speed (batch 29, hydration concurrency 32) and fix the local limiter's edge bugs (window anchored to the real reset, header-supplied limit, no hot re-knock on a 200 body that says "rate limit"), while capturing the point telemetry Theme 3's controller will need.

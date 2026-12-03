@@ -2,6 +2,7 @@
 
 **Started:** 2026-11-10
 **Scope:** Keep the twelve headline measures. Add six diagnostic panels, strengthen the wealth analysis, and make the report and dashboard share one fast, versioned analysis snapshot.
+**Status (2026-12-03):** implemented. Since 2026-11-11 there are thirteen headline measures: a *shared markers and content fallbacks* measure (`generic_markers`) was added when `Generic` was demoted to a marker (see the progress log). The snapshot version is now `analysis-2026-11-11-v6` (`ANALYSIS_SNAPSHOT_VERSION` in `src/serve/analysis.py`).
 
 ## Locked decisions
 

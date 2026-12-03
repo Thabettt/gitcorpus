@@ -1,5 +1,7 @@
 # CI and Regression Harness Implementation Plan
 
+> **Status check (2026-12-03):** Implemented (2026-10-02). `.github/workflows/ci.yml` still runs Ubuntu and Windows jobs plus the advisory `pip-audit` job; the test count and golden snapshots have grown since. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the Phase 0 quality gates real: a two-OS CI workflow backed by a real PostgreSQL 17 and Redis 7, a database guard that fails (never skips) when `TEST_DATABASE_URL` is missing in CI, a golden endpoint harness with an OpenAPI hash pin, a measured coverage floor with a ratchet policy, clean `black` formatting, and an advisory `pip-audit` job — with zero runtime behavior change.

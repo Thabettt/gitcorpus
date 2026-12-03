@@ -1,5 +1,7 @@
 # Enrich Efficiency Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the 2026-10-01 efficiency pass. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make tree matching O(patterns + hits), geo resolution batched with a process memo, GraphQL split failures keep paid-for results, clone runs bounded-concurrent and failure-storm-safe, and segment bucketing single-pass.

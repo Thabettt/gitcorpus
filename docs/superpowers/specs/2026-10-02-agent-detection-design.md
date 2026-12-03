@@ -1,5 +1,7 @@
 # Agent-Use Detection Flow — Design
 
+> **Status check (2026-12-03):** The review status below is out of date: this design was implemented on 2026-10-14 as API-only detection v1. Detection has since grown local-clone and hybrid methods, schema-v2 packs and checkpoints; see the README and `../../trace-packs.md`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date**: 2026-10-02
 **Revised**: 2026-10-14 — re-baselined to current `main` and re-checked against the three Robbes papers; see §15 for the change list
 **Status**: Revision for review — implementation plan rewrite follows; not yet approved for execution

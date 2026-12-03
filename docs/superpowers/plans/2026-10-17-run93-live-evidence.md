@@ -1,5 +1,7 @@
 # Run 93 live evidence — git-mode detection performance (2026-10-17 04:39–06:35)
 
+> **Status check (2026-12-03):** Measurement record from run 93; not a plan to execute. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 Collected live while run 93 (detect #21, source run 87: 17,757 imported rust repos) was running.
 All rows/evidence below are measured, not estimated.
 

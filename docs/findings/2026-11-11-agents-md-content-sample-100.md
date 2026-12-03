@@ -1,5 +1,7 @@
 # `AGENTS.md` content sample: 100 files
 
+> **Status check (2026-12-03):** The content fallback this sample motivated was implemented on 2026-11-11 (`src/detect/content_attribution.py`, `content` evidence channel, migration `0023`); `Generic` is now a shared marker, not an agent. This is a dated record; for the current state see the [README](../../README.md).
+
 - **Date:** 2026-11-11
 - **Question:** can the *contents* of `AGENTS.md` attribute a repo to a specific agent, well enough to replace the `Generic` pseudo-agent?
 - **Corpus:** detection run #101 (`detection` #29), 17,757 detection documents, 6,606 repos with a `Generic` file hit.

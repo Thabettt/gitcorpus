@@ -1,5 +1,7 @@
 # Market Comparison: Does Anything Do What gitcorpus Does?
 
+> **Status check (2026-12-03):** The "Path to coding-agent detection" row's "planned" is out of date: coding-agent detection is built (detection runs, frozen trace packs, Analysis and Compare stacks). This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-10-02 (gitcorpus capability notes updated 2026-10-07). Companion to `how-the-data-flows.md`, `corpus-building-efficient-engineering.md`, and `gitcorpus-vs-seart.md`. Facts verified against the tools' public sites, repositories, and papers on 2026-10-02.
 
 **Purpose of this document**: answer a blunt build-or-buy question — *is there already a tool that does what gitcorpus does?* — by surveying the adjacent landscape honestly, showing a capability matrix, and identifying the gap. If the intersection is empty, that emptiness is itself the justification for building it.

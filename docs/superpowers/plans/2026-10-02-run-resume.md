@@ -1,5 +1,7 @@
 # Run Resume After Crash Implementation Plan
 
+> **Status check (2026-12-03):** Implemented (2026-10-02). Later additions: Stop (`cancelled`, shown as "Stopped") is resumable too, and a detection resume keeps every repo with a clean checkpoint (git and hybrid runs) instead of starting over. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** After a process crash, runs stuck in `queued`/`running` are recovered (marked orphaned), and failed/orphaned runs can be re-executed from their stored filter spec via a console Resume action.

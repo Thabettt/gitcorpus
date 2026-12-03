@@ -101,7 +101,9 @@ A trial discovery run over 60 public repos from the run-101 corpus (`--depth 100
 | `Sisyphus <…@sisyphuslabs.ai>` co-author | 2 | Agent co-author identity; research the product |
 | `capy-ai[bot]` co-author | 2 | Capy coding agent bot; research the product |
 
-## Before freezing
+## Before freezing (pre-freeze checklist, kept for the record)
+
+The pack was frozen on 2026-11-15 and the schema-v2 matcher is merged (`src/detect/structured.py`, `src/detect/attribution.py`). Step 3 (labelling validation) was not done before freezing; the status line above still says so. The checklist as written:
 
 1. The pack needs the schema-v2 matcher, which is still uncommitted work on `main`. Merge that first.
 2. Run detection with 2026-11-15 on search 152 and on the run-101 corpus. Confirm the identity-only pairs are recovered, and run `check_trace_pack.py`.
@@ -130,4 +132,4 @@ The generator is deterministic: the same inputs give byte-identical output.
 - The extended identities come from vendor documentation and the replication package of arXiv 2603.28592. They have not been observed in our corpus yet. Amp's `Amp-Thread-ID` trailer is `corroborating` until validated.
 - `claude` as a PR-author login is `corroborating`: GraphQL drops the `[bot]` suffix, so a human account named `claude` could collide.
 - Several files can match through more than one rule, such as a baseline rule and a widened 2026-11-14 rule. Repo-level results are unaffected, but evidence row counts are not comparable across pack versions.
-- Discovery mining (unmatched co-author names, bot logins, dot-folders, branch prefixes) is not automated yet.
+- Discovery mining (unmatched co-author names, bot logins, dot-folders, branch prefixes) runs only on demand through `scripts/trace_pack_discovery.py`; it is not part of detection runs.

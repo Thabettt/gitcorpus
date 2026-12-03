@@ -1,5 +1,7 @@
 # Run Modes: Sprint vs Marathon (idea note)
 
+> **Status check (2026-12-03):** Still an idea: no sprint/marathon run mode exists in the code. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date**: 2026-10-11. **Status: idea, not an implementation plan.** Captures a design direction agreed after the 2026-10-10/11 secondary-limit investigation; build it later. Context: `design/runtime-audit-and-adaptive-control.md` §11 and the hardening commits (`a723844`, `4620fb0`).
 
 ## The insight

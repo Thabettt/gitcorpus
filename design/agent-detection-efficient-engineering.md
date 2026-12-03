@@ -1,5 +1,7 @@
 # Agent Detection: Efficient Engineering
 
+> **Status check (2026-12-03):** This records the git-scan engineering as of 2026-10-16. Later changes include the `hybrid` detection source and database-backed per-repo checkpoints (`detection_checkpoints`, migration `0026`). This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-10-16. Companion to `detection-pipeline.md` (what the local-clone scan does, stage by stage), `detection-options.md` (API vs scraping vs git, measured), and `corpus-building-efficient-engineering.md` (the same kind of math for building corpora). You need no prior git-plumbing knowledge — every term is introduced where it is first used. Every number below was measured on this machine during the 2026-10-16 session (the run database, live probe scripts, and the working tree that landed as commit `9afd37e`); projections are labelled as projections.
 
 **Purpose of this document**: explain, from scratch, why the agent-detection git scan was slow and sometimes appeared stuck, how we measured the real causes with before/after numbers, and what changed so a scan of N repositories takes roughly the time its data honestly requires — with **no repository ever marked unavailable by our own machinery** and **no channel ever silently incomplete**. It is the engineering story behind one commit, told with the numbers that drove every decision.

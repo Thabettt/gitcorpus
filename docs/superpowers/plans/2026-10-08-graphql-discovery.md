@@ -1,5 +1,7 @@
 # GraphQL Discovery Engine Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-08; see the accepted design in `../specs/2026-10-08-graphql-discovery-design.md`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the REST `count_total` + `ShardPlanner` + `iter_shard_pages` discovery path with a two-phase GraphQL engine (batched aliased count probes + parallel single-connection page fetches), preserving shard rows, Stop/resume, `max_pages`, audit, and warnings; then profile hydration.

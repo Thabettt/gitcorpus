@@ -1,5 +1,7 @@
 # Consolidated Feasibility Review: Three Runtime Plans
 
+> **Status check (2026-12-03):** Review only. The three plans it reviewed (transport/pipeline, quota/limiter, adaptive controller) were implemented on 2026-10-10. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > Review of `2026-10-09-transport-pipeline-efficiency.md` (Theme 1),
 > `2026-10-09-quota-limiter-utilization.md` (Theme 2), and
 > `2026-10-09-adaptive-rate-controller.md` (Theme 3) against the working tree and

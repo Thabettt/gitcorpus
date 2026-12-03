@@ -1,5 +1,7 @@
 # Unwired-Debt Triage Implementation Plan
 
+> **Status check (2026-12-03):** Implemented (ruling R58). The current quarantine list is `discover.pipeline.run_since_scan`, `store.lifecycle.purge_tombstones` and `store.upserts.bootstrap_copy`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close the built-but-unwired debt (R24/R57): wire the two pieces with a real consumer, delete the rest, fix the parked minors, and record the superseding ruling.

@@ -1,5 +1,7 @@
 # Store, Hydrate & HTTP Client Efficiency Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the 2026-10-01 efficiency pass. The COPY bootstrap path it optimized (`store.upserts.bootstrap_copy`) is now quarantined as unused (`tests/quarantine_manifest.txt`). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Collapse hydration from three transactions per repo to one repo write, make history recording a single idempotent statement, index and batch tombstone purges, stop paying CREATE/DROP DDL per bootstrap chunk, and retry transport errors in the HTTP client.

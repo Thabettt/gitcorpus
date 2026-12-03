@@ -1,6 +1,6 @@
 # Contract: `GET /vsearch/repos` (gitcorpus serve API)
 
-**Date**: 2026-09-29 (updated 2026-10-07). Upstream: `GET /search/repositories` (allowlist enforced — unknown params never forwarded). Versioned with `X-GitHub-Api-Version` pinned server-side. Narrative version of this contract: `../how-the-data-flows.md` (Stages 0–1, 8–9).
+**Date**: 2026-09-29 (updated 2026-10-07; checked against the code 2026-12-03). Upstream: GitHub's GraphQL `search` connection (it replaced REST `GET /search/repositories` for discovery on 2026-10-08; the `q` syntax is the same, and the allowlist is enforced — unknown params are never forwarded). Versioned with `X-GitHub-Api-Version` pinned server-side. Narrative version of this contract: `../how-the-data-flows.md` (Stages 0–1, 8–9).
 
 **The one-paragraph version**: this is the promise gitcorpus makes to anyone calling its serve API. You may send the upstream search parameters plus gitcorpus's own "virtual" filters; anything unknown is rejected locally with a helpful `400` instead of being forwarded to GitHub (where it would be silently ignored). Responses look like GitHub's shape — `total_count` + `items[]` — but the counts are exact, each owner carries a country with a confidence tier, and any incompleteness is labeled. The rest of this file is the precise table of what's accepted, what it translates to, and what comes back.
 
@@ -50,13 +50,15 @@ GET /vsearch/repos?q={query}&sort={sort}&order={order}&per_page={n}&page={n}
         "country_iso": "DE", "geo_confidence": "gazetteer-city",
         "raw_location": "Berlin, Germany"
       },
-      "has_dockerfile": true
+      "has_dockerfile": true,
+      "virtuals": {"has_dockerfile": true}
     }
-  ]
+  ],
+  "incomplete": false
 }
 ```
 
-Envelope mirrors upstream shape (`total_count` + `items[]`) but counts are exact (local DB), and each owner carries `{country_iso, confidence, raw_location}`.
+Envelope mirrors upstream shape (`total_count` + `items[]`) but counts are exact (local DB), each owner carries `{country_iso, geo_confidence, raw_location}`, each item carries the computed `virtuals`, and `incomplete` is always present.
 
 ## Errors (never leaked upstream bodies)
 
@@ -64,6 +66,7 @@ Envelope mirrors upstream shape (`total_count` + `items[]`) but counts are exact
 |---|---|---|
 | `400` | Unknown top-level param, unknown qualifier/typo, bad `sort`, `per_page`/`page` out of range, bad ISO code | `{error:"invalid_param", param, hint}` with fix hint (e.g. `updated:` → use `pushed:` + `sort=updated`) |
 | `502` | Upstream fetch needed and GitHub errors (throttle/exhaustion/outage) | `{error:"upstream_unavailable", retry_after_ms}` (server already backed off per classifier) |
+| `503` | The run hit the request deadline | `{error:"timeout", retry_after}` |
 | `200` + `incomplete:true` | Shard backing this query marked incomplete | `{total_count, incomplete:true, items}` — partial with provenance, never silent |
 
 ## Translation table (server-side, tested in `test_vsearch_params.py`)
@@ -89,8 +92,8 @@ Envelope mirrors upstream shape (`total_count` + `items[]`) but counts are exact
 
 ## Invariants
 
-- **Serve is live-only (locked decision).** Every Find queries live GitHub at `ran_at`; results cache briefly under `filter_hash` (minutes TTL) so repeats cost zero calls. The stored tables are the *within-run working set* (upsert by `id` for dedupe + bundle source), not a background-maintained index. Upstream allowlist (`q,sort,order,per_page,page`) is closed: any other key destined upstream is a bug; virtuals translate, never forward.
-- Export is JSON + CSV always (`GET .../export`): raw upstream JSON per repo for replication, flat CSV for spreadsheets — thesis-ready by default.
+- **Serve is live-only (locked decision).** Every Find queries live GitHub at `ran_at`. `GET /vsearch/repos` caches its result in memory under the filter hash for 120 seconds (`serve/payload_cache.py`), so an identical request inside that window costs zero calls. The stored tables are the *within-run working set* (upsert by `id` for dedupe + bundle source), not a background-maintained index. Upstream allowlist (`q,sort,order,per_page,page`) is closed: any other key destined upstream is a bug; virtuals translate, never forward.
+- Export is JSON + CSV (`GET /vsearch/runs/{filter_hash}/export?format=json|csv`): the run bundle for replication and a flat CSV for spreadsheets. The run-scoped `GET /runs/{id}/export` also offers `detections`, `detections-json` and `comparison` (see `../console-spec.md`).
 - Every call emits the FR-010 audit record (`quickstart.md` Step 3 asserts it).
 
 ## Filter input: UI form (primary) + JSON upload (optional alternative)
@@ -115,13 +118,13 @@ No built-in preset pack in v1. Instead, any search is fully described by a versi
 ```
 
 - `POST /vsearch/run` accepts the doc (JSON body), validates against the allowlist + virtual table (typos → `400` with hints, never forwarded), executes, and returns `{filter_hash, ran_at, api_version, total_count, incomplete, items}`.
-- `GET /vsearch/runs/{filter_hash}` replays the identical query on any device (tokens stay per-device; results merge by immutable `id`, dedupe-safe).
-- Honest replication: GitHub is live, so reruns may drift (stars move, repos vanish). Every run records `{filter_hash, ran_at, api_version, total_count, incomplete_flags}`; the doc may pin `"as_of"` for audit diffing. Byte-identical reproduction comes from the exported run bundle (filters + metadata + raw upstream JSON), which doubles as the thesis replication-package artifact.
-- `GET /vsearch/runs/{filter_hash}/export` downloads the run bundle (raw JSON + CSV).
+- `GET /vsearch/runs/{filter_hash}` returns the latest finished run for that filter hash from the database, without calling GitHub (results merge by immutable `id`, dedupe-safe).
+- Honest replication: GitHub is live, so reruns may drift (stars move, repos vanish). Every run records `{filter_hash, ran_at, api_version, total_count, incomplete_flags}`; the doc may pin `"as_of"` for audit diffing. Byte-identical reproduction comes from the exported run bundle (filters + metadata + raw upstream JSON per repo), which doubles as the thesis replication-package artifact.
+- `GET /vsearch/runs/{filter_hash}/export?format=json|csv` downloads the run bundle.
 
 ### Clone action (optional, post-fetch)
 
-Fetching never clones. After results display, a **Clone** control offers a slider + numeric input for how many of the found repos to clone (default: top-N by current sort; options: shallow `--depth 1`, `--no-checkout` file-only, or windowed-log mode). A disk estimate previews before confirming (per-repo `size_kb` sum × depth factor).
+Fetching never clones. After results display, a **Clone** control offers a slider + numeric input for how many of the found repos to clone (default: top-N by current sort; modes: `shallow` `--depth 1`, `file_only` `--depth 1 --no-checkout`, or `windowed` `--filter=blob:none --no-checkout`). A disk estimate previews before confirming (per-repo `size_kb` sum × depth factor).
 
 > **Route note (R54)**: the canonical clone routes are run-scoped — `GET /runs/{id}/clone-estimate?limit=N&mode=shallow` and `POST /runs/{id}/clone` — not the earlier filter-hash variant. The console links to them from the run page; zero clones is always valid.
 
@@ -145,7 +148,7 @@ Fetching never clones. After results display, a **Clone** control offers a slide
 }
 ```
 
-`buckets` declares old/new sampling frames; `attrition: "count"` records private/deleted/dotfiles drops instead of hiding them; `size_splits` tags every repo; `study_window` bounds commit history; `star_floor` is optional (Dabic frame). All fields optional; all recorded verbatim in the run bundle for cross-stack comparison. Frame config is accepted and recorded now; the downstream thesis tracks that consume it are parked (see `../tasks.md` Phase 6).
+`buckets` declares old/new sampling frames; `attrition: "count"` records private/deleted/dotfiles drops instead of hiding them; `size_splits` tags every repo; `study_window` bounds commit history; `star_floor` is optional (Dabic frame). All fields optional; all recorded verbatim in the run bundle for cross-stack comparison. Frame config is accepted and recorded verbatim (`frame` and `as_of` are allowed top-level keys in `serve/filter_spec.py`); no code reads it yet.
 
 ## Console routes (US4)
 
