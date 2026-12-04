@@ -3,10 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+import pytest
 
-from detect.channels import detect_files, detect_hidden_refs
+from detect.channels import FailureKind, detect_files, detect_hidden_refs
 from detect.gitio import GitError, GitRepo
-from detect.gitlab import collect_gitlab_repository
+from detect.gitlab import _merge_requests, collect_gitlab_repository
 from detect.local_channels import detect_hidden_refs_local
 from detect.packs import Family, Pack, Pattern, RuleSemantics, load_pack_file
 from detect.structured import content_candidates
@@ -296,6 +297,137 @@ def test_gitlab_duo_branch_activates_only_through_gitlab_collection():
         "group/project", PACK, client=client, api_base="https://gitlab.example/api/v4"
     )
     assert [hit.rule_id for hit in result["branch"].hits] == ["gitlab-duo.branch"]
+
+
+_GITLAB_API = "https://gitlab.example/api/v4"
+
+
+def _collect_gitlab(handler) -> dict:
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return collect_gitlab_repository("group/project", PACK, client=client, api_base=_GITLAB_API)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_status", "expected_kind"),
+    [
+        (404, "unavailable", FailureKind.PERMANENT),
+        (403, "partial", FailureKind.PERMANENT),
+        (503, "partial", FailureKind.RETRYABLE),
+    ],
+)
+def test_gitlab_collector_classifies_http_failures(status, expected_status, expected_kind):
+    results = _collect_gitlab(lambda request: httpx.Response(status))
+    assert set(results) == {"branch", "pr_metadata", "issue"}
+    for result in results.values():
+        assert result.status == expected_status
+        assert result.failure_kind is expected_kind
+        assert result.note == f"GitLab HTTP {status}"
+        assert result.hits == ()
+
+
+def _refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    ("handler", "note_prefix"),
+    [
+        (_refuse, "GitLab ConnectError: connection refused"),
+        (lambda request: httpx.Response(200, content=b"<html>"), "GitLab JSONDecodeError: "),
+    ],
+)
+def test_gitlab_collector_reports_transport_and_decode_errors_as_retryable(handler, note_prefix):
+    for result in _collect_gitlab(handler).values():
+        assert result.status == "partial"
+        assert result.failure_kind is FailureKind.RETRYABLE
+        assert result.note.startswith(note_prefix)
+
+
+@pytest.mark.parametrize(
+    ("branches", "merge_requests", "expected_merge_requests"),
+    [
+        ({"message": "not a list"}, {"message": "not a list"}, 0),
+        ([{"name": ""}, "junk"], ["junk", {"iid": 3, "author": "ghost", "labels": ["bot"]}], 1),
+    ],
+)
+def test_gitlab_collector_tolerates_malformed_listings(
+    branches, merge_requests, expected_merge_requests
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/repository/branches"):
+            return httpx.Response(200, json=branches)
+        if request.url.path.endswith("/merge_requests"):
+            return httpx.Response(200, json=merge_requests)
+        raise AssertionError(request.url)
+
+    results = _collect_gitlab(handler)
+    assert all(result.status == "ok" for result in results.values())
+    assert results["branch"].stats == {"branches": 0}
+    assert results["pr_metadata"].stats == {"merge_requests": expected_merge_requests}
+
+
+@pytest.mark.parametrize(
+    ("token", "expected"), [("  glpat-secret  ", "glpat-secret"), ("  ", None)]
+)
+def test_gitlab_collector_builds_its_own_client_from_the_environment(monkeypatch, token, expected):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=[])
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "detect.gitlab.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    monkeypatch.setenv("GITLAB_TOKEN", token)
+    monkeypatch.setenv("GITLAB_API_URL", "https://gitlab.internal/api/v4/")
+    results = collect_gitlab_repository("group/project", PACK)
+    assert all(result.status == "ok" for result in results.values())
+    assert [str(request.url).split("?")[0] for request in seen] == [
+        "https://gitlab.internal/api/v4/projects/group%2Fproject/repository/branches",
+        "https://gitlab.internal/api/v4/projects/group%2Fproject/merge_requests",
+    ]
+    for request in seen:
+        assert request.headers.get("private-token") == expected
+        assert request.headers["user-agent"] == "gitcorpus/lifecycle-trace-v2"
+
+
+def test_gitlab_merge_requests_fetch_bounded_note_bodies_only_when_asked():
+    base = f"{_GITLAB_API}/projects/1"
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path.endswith("/notes"):
+            return httpx.Response(
+                200,
+                json=[
+                    {"author": {"name": "Duo Bot"}, "body": "x" * 25_000},
+                    "junk",
+                    {"author": None, "body": None},
+                ],
+            )
+        return httpx.Response(200, json=[{"iid": 1}, {"iid": None}])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    prs = _merge_requests(client, base, include_note_bodies=True)
+    assert requested == [
+        "/api/v4/projects/1/merge_requests",
+        "/api/v4/projects/1/merge_requests/1/notes",
+    ]
+    assert prs[0]["comments"] == [
+        {"login": "Duo Bot", "body": "x" * 20_000},
+        {"login": "", "body": ""},
+    ]
+    assert prs[1]["comments"] == []  # no iid, so no notes request
+    requested.clear()
+    assert [pr["comments"] for pr in _merge_requests(client, base, include_note_bodies=False)] == [
+        [],
+        [],
+    ]
+    assert requested == ["/api/v4/projects/1/merge_requests"]
 
 
 class _HiddenRepo(GitRepo):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import queue
 import shutil
 import stat
 import subprocess
@@ -11,6 +12,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -20,6 +22,7 @@ import detect.repo_walk as repo_walk
 from detect.breaker import local_values
 from detect.channels import ChannelResult
 from detect.git_orchestrator import (
+    _LOW_DISK_MARKER,
     Admission,
     GitScanConfig,
     _admit,
@@ -1825,6 +1828,264 @@ def test_run_git_detection_processes_builds_the_gate_with_the_configured_permits
             _offline_refs,
         )
     assert context.permits == [expected]
+
+
+class _ScriptedQueue:
+    """multiprocessing.Queue stand-in: `live` messages arrive while the parent
+    polls (a scripted None is one poll that times out empty); `late` ones only
+    surface in the drain after every worker exited."""
+
+    def __init__(self) -> None:
+        self.live: deque = deque()
+        self.late: deque = deque()
+        self.closed = False
+
+    def get(self, timeout=None):
+        if self.live:
+            message = self.live.popleft()
+            if message is not None:
+                return message
+        raise queue.Empty
+
+    def get_nowait(self):
+        for pending in (self.live, self.late):
+            if pending:
+                return pending.popleft()
+        raise queue.Empty
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _ScriptedProcess:
+    def __init__(self, context: _ScriptedContext, args: tuple) -> None:
+        self._context = context
+        self.args = args
+        self.exitcode: int | None = None
+        self.pid = 0
+        self.joins = 0
+
+    def start(self) -> None:
+        index = len(self._context.started)
+        if index == self._context.fail_start_at:
+            raise OSError("spawn refused")
+        self._context.started.append(self)
+        script = self._context.scripts[index] if index < len(self._context.scripts) else []
+        self._context.queue.live.extend(script)
+        self.exitcode = None if self._context.stay_alive else 0
+
+    def is_alive(self) -> bool:
+        return self.exitcode is None
+
+    def join(self, timeout=None) -> None:
+        self.joins += 1
+
+
+class _ScriptedContext:
+    """A spawn context whose workers replay canned messages instead of scanning,
+    so the parent's message loop is exercised on every platform."""
+
+    def __init__(self, scripts=(), *, late=(), stay_alive=False, fail_start_at=None) -> None:
+        self.scripts = [list(script) for script in scripts]
+        self.stay_alive = stay_alive
+        self.fail_start_at = fail_start_at
+        self.queue = _ScriptedQueue()
+        self.queue.late.extend(late)
+        self.cancel_event = threading.Event()
+        self.started: list[_ScriptedProcess] = []
+
+    def Queue(self):
+        return self.queue
+
+    def Event(self):
+        return self.cancel_event
+
+    def Value(self, *_args):
+        return object()
+
+    def BoundedSemaphore(self, value):
+        return threading.BoundedSemaphore(value)
+
+    def Process(self, *, target, args, daemon):
+        assert target is _scan_worker_main
+        assert daemon is True
+        return _ScriptedProcess(self, args)
+
+
+_POOL_CANDIDATES = [
+    {"repo_id": 1, "full_name": "octo/one", "stargazers": 10},
+    {"repo_id": 2, "full_name": "octo/two", "stargazers": 5},
+]
+
+
+def _pool_scan(index: int, failure_class: str | None = None):
+    return _failed_scan(
+        _POOL_CANDIDATES[index], RuntimeError("scripted"), failure_class=failure_class
+    )
+
+
+@pytest.fixture()
+def scripted_pool(clean_db, tmp_path, monkeypatch):
+    """Drive _run_git_detection_processes against a _ScriptedContext."""
+    engine = clean_db()
+    source_id = seed_source(engine)
+    detect_run = create_run(
+        engine, {"kind": "detect"}, api_version="2022-11-28", kind="detect", source_run_id=source_id
+    )
+    run_dir = tmp_path / "clones" / f"detect-{detect_run}"
+    killed: list[_ScriptedProcess] = []
+    removed: list[Path] = []
+    monkeypatch.setattr("detect.git_orchestrator.contain_process_tree", lambda: False)
+    monkeypatch.setattr("detect.git_orchestrator._kill_tree", killed.append)
+    monkeypatch.setattr("detect.git_orchestrator._remove_tree", removed.append)
+
+    def run(context: _ScriptedContext, *, keep: bool = False, warnings: list[str] | None = None):
+        monkeypatch.setattr(multiprocessing, "get_context", lambda name: context)
+        return _run_git_detection_processes(
+            engine,
+            detect_run,
+            make_spec(source_id, frozenset({"file"})),
+            PACK,
+            GitScanConfig(scan_root=str(tmp_path / "clones"), keep=keep, processes=2),
+            tmp_path / "clones",
+            run_dir,
+            list(_POOL_CANDIDATES),
+            len(_POOL_CANDIDATES),
+            [] if warnings is None else warnings,
+            _offline_refs,
+        )
+
+    def persisted() -> list[int]:
+        with engine.connect() as connection:
+            return list(
+                connection.execute(
+                    text("SELECT repo_id FROM run_items WHERE run_id = :run ORDER BY repo_id"),
+                    {"run": detect_run},
+                ).scalars()
+            )
+
+    return SimpleNamespace(
+        run=run, persisted=persisted, run_dir=run_dir, killed=killed, removed=removed
+    )
+
+
+def test_process_pool_settles_every_scan_and_defers_transient_clones(scripted_pool):
+    context = _ScriptedContext(
+        [
+            [("scan", _pool_scan(0, failure_class="transient"), None)],
+            [("scan", _pool_scan(1), "octo/two: boom")],
+        ]
+    )
+    warnings: list[str] = []
+    records, failures, stopped_for_disk, lost = scripted_pool.run(context, warnings=warnings)
+    assert [record.repo_id for record in records] == [1, 2]
+    assert failures == ["octo/two: boom"]
+    assert (stopped_for_disk, lost) == (False, False)
+    assert warnings == []
+    assert scripted_pool.persisted() == [1, 2]
+    # Candidates are dealt round-robin, one slice per worker.
+    assert [process.args[0] for process in context.started] == [
+        [_POOL_CANDIDATES[0]],
+        [_POOL_CANDIDATES[1]],
+    ]
+    # The deferred transient clone is kept for its retry wave; the settled one
+    # is swept, then the run directory itself.
+    run_dir = scripted_pool.run_dir
+    assert scripted_pool.removed == [run_dir / "octo__two", run_dir]
+    assert all(process.joins == 1 for process in context.started)
+    assert scripted_pool.killed == []
+    assert context.queue.closed
+
+
+def test_process_pool_keep_leaves_every_clone_on_disk(scripted_pool):
+    context = _ScriptedContext([[("scan", _pool_scan(0), None)], [("scan", _pool_scan(1), None)]])
+    records, failures, _stopped, _lost = scripted_pool.run(context, keep=True)
+    assert [record.repo_id for record in records] == [1, 2]
+    assert failures == []
+    assert scripted_pool.removed == []
+
+
+def test_process_pool_low_disk_stop_is_not_reported_as_lost_workers(scripted_pool):
+    context = _ScriptedContext([[(_LOW_DISK_MARKER, 512.0)], [("scan", _pool_scan(1), None)]])
+    warnings: list[str] = []
+    records, failures, stopped_for_disk, lost = scripted_pool.run(context, warnings=warnings)
+    assert [record.repo_id for record in records] == [2]
+    assert failures == []
+    assert (stopped_for_disk, lost) == (True, False)
+    assert len(warnings) == 1
+    assert warnings[0].startswith("low disk: only 512 MB free")
+    assert "stopped scheduling after 0 of 2 repos" in warnings[0]
+
+
+def test_process_pool_flags_workers_that_exit_before_delivering(scripted_pool):
+    context = _ScriptedContext([[("scan", _pool_scan(0), None)], []])
+    warnings: list[str] = []
+    records, failures, stopped_for_disk, lost = scripted_pool.run(context, warnings=warnings)
+    assert [record.repo_id for record in records] == [1]
+    assert (stopped_for_disk, lost) == (False, True)
+    assert warnings == ["scan workers stopped early: 1 of 2 repos scanned"]
+    assert scripted_pool.persisted() == [1]
+
+
+def test_process_pool_drains_messages_that_land_after_the_workers_exit(scripted_pool):
+    context = _ScriptedContext(
+        [[], []],
+        late=[
+            (_LOW_DISK_MARKER, 100.0),
+            ("scan", _pool_scan(0), None),
+            ("scan", _pool_scan(1), "octo/two: late failure"),
+        ],
+    )
+    warnings: list[str] = []
+    records, failures, stopped_for_disk, lost = scripted_pool.run(context, warnings=warnings)
+    assert [record.repo_id for record in records] == [1, 2]
+    assert failures == ["octo/two: late failure"]
+    assert (stopped_for_disk, lost) == (True, False)
+    assert len(warnings) == 1 and warnings[0].startswith("low disk: only 100 MB free")
+    assert scripted_pool.persisted() == [1, 2]
+
+
+def test_process_pool_cancellation_stops_and_kills_live_workers(scripted_pool):
+    context = _ScriptedContext([[], []], stay_alive=True)
+    token = cancellation.bind(lambda: True)
+    try:
+        with pytest.raises(RunCancelled):
+            scripted_pool.run(context)
+    finally:
+        cancellation.reset(token)
+    assert context.cancel_event.is_set()
+    assert scripted_pool.killed == context.started
+    assert all(process.joins == 1 for process in context.started)
+    # A cancelled run keeps its clones for the resume.
+    assert scripted_pool.removed == []
+    assert context.queue.closed
+    assert scripted_pool.persisted() == []
+
+
+def test_process_pool_waits_out_slow_workers_and_reaps_hung_ones(scripted_pool):
+    # Worker 0 is quiet for one poll before delivering; both then hang instead
+    # of exiting, so the parent stops on its delivered count and reaps them.
+    context = _ScriptedContext(
+        [[None, ("scan", _pool_scan(0), None)], [("scan", _pool_scan(1), None)]],
+        stay_alive=True,
+    )
+    warnings: list[str] = []
+    records, failures, stopped_for_disk, lost = scripted_pool.run(
+        context, keep=True, warnings=warnings
+    )
+    assert [record.repo_id for record in records] == [1, 2]
+    assert (failures, stopped_for_disk, lost, warnings) == ([], False, False, [])
+    assert scripted_pool.killed == context.started
+    assert all(process.joins == 1 for process in context.started)
+
+
+def test_process_pool_kills_started_workers_when_a_spawn_fails(scripted_pool):
+    context = _ScriptedContext([[], []], stay_alive=True, fail_start_at=1)
+    with pytest.raises(OSError, match="spawn refused"):
+        scripted_pool.run(context)
+    assert len(context.started) == 1
+    assert scripted_pool.killed == context.started
+    assert context.queue.closed
 
 
 def _phase_metrics_lines(directory: Path) -> list[dict]:
