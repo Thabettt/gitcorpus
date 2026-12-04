@@ -142,12 +142,15 @@ def test_schema_v2_freeze_roundtrip_and_metadata_immutability(clean_db):
 
 
 def test_frozen_predecessor_file_hashes_are_pinned():
+    # Digests of the committed (LF) blobs. CRLF is folded back to LF first, so a
+    # Windows checkout with core.autocrlf=true hashes the same bytes as Linux.
     expected = {
-        "2026-10-14.json": "ce83792c19c29f1fe231c96753a7fe18079398a35c24c287fbb9bc00e801ee73",
-        "2026-10-19.json": "4258d1d9a84617eae286c00b3742b303663375230a291f0697268f34b447ab2c",
+        "2026-10-14.json": "67795548e7bb14832dad952c5e9b8360ba4eed8ceeca66f792385c1275137845",
+        "2026-10-19.json": "d7363a7eecbddb4fdea4cd4426068bebb03ea77183785b5f0d3ad2ea941f42fc",
     }
     for name, digest in expected.items():
-        assert hashlib.sha256((ROOT / "packs" / name).read_bytes()).hexdigest() == digest
+        content = (ROOT / "packs" / name).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(content).hexdigest() == digest
 
 
 def test_path_semantics_are_explicit():
