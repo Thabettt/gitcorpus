@@ -5,7 +5,7 @@ import json
 import os
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -987,7 +987,8 @@ def register_detect(
             "total": total,
             "limit": limit,
             "offset": offset,
-            "items": [dict(row) for row in rows],
+            # Normalize to UTC so the payload does not depend on the DB session TimeZone.
+            "items": [{**row, "detected_at": row["detected_at"].astimezone(UTC)} for row in rows],
         }
 
     @application.get("/detections", response_class=HTMLResponse)

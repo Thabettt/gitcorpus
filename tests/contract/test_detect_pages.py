@@ -8,7 +8,7 @@ import re
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from serve.app import create_app
 from serve.detect import (
@@ -401,6 +401,29 @@ def test_detection_evidence_api_is_lifecycle_aware_and_old_run_compatible(clean)
         == 0
     )
     assert client.get("/api/detections/999999/evidence").status_code == 404
+
+
+def test_detection_evidence_api_serializes_detected_at_in_utc(clean):
+    source = seed_find_run(clean)
+    seed_pack(clean)
+    detect_id = seed_detect_run_with_evidence(
+        clean,
+        source,
+        [{"repo": 1, "agent": "Claude Code", "channel": "file", "evidence": {"path": "CLAUDE.md"}}],
+    )
+    with clean.begin() as connection:
+        connection.execute(
+            text("UPDATE detection_evidence SET detected_at = :at WHERE run_id = :run"),
+            {"at": "2026-01-02T00:00:03Z", "run": detect_id},
+        )
+    # A non-UTC session must not leak its offset into the API payload.
+    tokyo = create_engine(clean.url, connect_args={"options": "-c timezone=Asia/Tokyo"})
+    try:
+        response = make_client(tokyo).get(f"/api/detections/{detect_id}/evidence")
+    finally:
+        tokyo.dispose()
+    assert response.status_code == 200
+    assert response.json()["items"][0]["detected_at"] == "2026-01-02T00:00:03Z"
 
 
 def test_find_run_page_wires_detect_button_and_badge(clean):
