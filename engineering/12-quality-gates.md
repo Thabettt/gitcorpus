@@ -71,7 +71,7 @@ Pinned runtime deps: `fastapi 0.142.2, jinja2 3.1.6, uvicorn 0.41.0, python-mult
 | Walk equivalence | `scripts/verify_walk_equivalence.py` | the in-process walker vs `git rev-list -n <depth>` over real repos: **100% set equality** required (4,689 tips / 52 repos / 0 mismatches) ([08 §8.5](08-git-hybrid-detection.md)) |
 | Detection replay | `scripts/verify_detection_replay.py` | re-scan repos covered by a preserved run; byte-identical evidence rows and documents modulo timestamps; divergences must be proven drift ([08 §8.10](08-git-hybrid-detection.md)) |
 | Trace-pack release gate | `scripts/check_trace_pack.py` | static mapping/provenance checks, consistency checks, and `--run N` replay of stored file/branch evidence without API calls ([06 §6.10](06-trace-packs.md)) |
-| Rule precision | `scripts/trace_pack_validation_sample.py` | 60-row strata, two raters, Wilson lower bound ≥ 0.90 for `strong` ([06 §6.11](06-trace-packs.md)) |
+| Rule precision | `scripts/trace_pack_validation_sample.py` | 60-row strata split single-source/corroborated, AI labeller plus a blind human audit (kappa, AC1), Wilson lower bound ≥ 0.90 on the single-source hits for `strong` ([06 §6.11](06-trace-packs.md)) |
 | Geo precision | `scripts/geo_benchmark.py` | blinded double annotation, holdout-only evaluation, predeclared release gates ([04 §4.5](04-geo-resolution.md)) |
 | Live API facts | `tests/integration/test_golden_org.py`, the delta probe | live golden-org parity across paths (A = 566 / B = 566, empty symmetric difference) and the filter-narrows probe |
 
