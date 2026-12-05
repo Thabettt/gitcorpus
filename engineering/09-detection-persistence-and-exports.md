@@ -35,7 +35,7 @@ Redaction contract (dev log 2026-10-14): no commit-author or committer **email**
 
 - 25 repos per page (`DETECTION_REPOS_PAGE_SIZE`), at most 300 evidence rows rendered per repo (`DETECTION_REPO_EVIDENCE_CAP`), 15 runs per list page.
 - **Server-side, run-wide filters** in the URL (`?signal=1&agent=…&channel=…&state=…&semantics=…&page=N`). This replaced an inline script that filtered only the 25 rows already on the page — the first defect run #99 exposed. Semantics:
-  - `signal` = repos with ≥ 1 evidence row where `channel <> 'bot'` and `metric_eligibility.repository_presence` is true or absent (the "With any signal" card's definition);
+  - `signal` (by design broader than the headline: *any* stored signal, `Generic` markers, review and adjacent families included; the coding-agent headline is `run_items.detection->'agents'` and the summary's `repos_with_signal`, [07 §7.8](07-api-detection.md)) = repos with ≥ 1 evidence row where `channel <> 'bot'` and `metric_eligibility.repository_presence` is true or absent (the "With any signal" card's definition);
   - `agent`, `channel`, `state` (`current` → `is_current`, `historical` → `is_historical`, anything else → `rule_lifecycle = state`), `semantics` compose with **AND**, and non-matching evidence is hidden inside each repo;
   - repo membership is `SELECT DISTINCT repo_id FROM detection_evidence WHERE run_id=:run AND …` joined to `run_items`, ordered `stargazers DESC NULLS LAST, repo_id` (the corpus order), with pagination counting the filtered set ("repos 1–25 of 3,027 (filtered)");
   - agent/channel dropdowns come from `detection_repo_filters` (the whole run's values, not the page's); lifecycle/semantics dropdowns from the skip scan.

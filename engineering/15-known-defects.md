@@ -12,6 +12,8 @@ Severity: **A** = wrong data in a stored result · **B** = misleading label or c
 
 ### D-1 · `KeyError: 'path'` kills a whole repo's scan (A, new)
 
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): both subscripts use `evidence.get("path")`; tests `test_detect_files_survives_multi_path_evidence` and `test_detect_files_local_survives_multi_path_evidence`. The 20 run-#166 repos still need a rescan or rebuild.
+
 - **Where**: `detect/channels.py:281-283` (`hit_paths = sorted({hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"})`), fed by `detect/structured.py:494-497`.
 - **Mechanism**: for a schema-v2 pack, `match_files` → `evaluate_file_rules` emits `{"source": "tree", "paths": [...]}` (plural) when a rule matches through more than one path — `relationship` rules (`same_stem`, `same_tree`) and multi-clause `allOf`. The subscript raises `KeyError`, which none of `detect_files`'s `except` clauses catch (`RequestFailed`, `PartialResultsError`, `ThrottledError`, `httpx.HTTPError`), so it escapes `_scan_repo`; `run_detection` turns it into `_failed_scan` — **every channel of that repo is lost**, not just `file`.
 - **Evidence**: run #166, 20 repos with `detection.notes == ["KeyError: 'path'"]` and `channels == {}` (e.g. `microsoft/mxc` ★1,395, `shanselman/winget-tui`, `bootc-dev/bcvk`, `vfarcic/dot-agent-deck`, `zircote/rlm-rs`, `antithesishq/snouty`). They are counted in `repos_unavailable` (219).
@@ -19,6 +21,8 @@ Severity: **A** = wrong data in a stored result · **B** = misleading label or c
 - **Fix**: use `hit.evidence.get("path")` and skip `None` (the `hit_paths` list is only used for v1 content probing anyway), or normalise multi-path evidence to also carry its first path. Add a unit test with a `same_stem` rule. Rescan or rebuild the 20 repos.
 
 ### D-2 · Stale stored default branch is reported as "repo not found" (B, new)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): a tree 404 with a stored ref retries once at the live default branch, and later calls use that ref (`test_detect_files_retries_a_stale_stored_branch_at_the_live_default`).
 
 - **Where**: `detect/orchestrator.py:168` passes `candidate["default_branch"]` (from the mutable `repos` mirror) as `ref`; `enrich/trees_first.fetch_tree` requests `GET /git/trees/{ref}?recursive=1`; `detect_files` maps *any* `RequestFailed(404)` to `status="unavailable", note="repo not found", failure_kind=NOT_FOUND` (`channels.py:399-405`).
 - **Evidence**: run #166, 20 repos whose only note is `file: repo not found` while `author`, `pr_metadata`, `issue` … are `ok` and `total_commits` is in the hundreds/thousands (e.g. `CellScript-Labs/CellScript` stored branch `0.31`, `apollohg/react-native-rich-text-editor` `v1`, `gold-silver-copper/grift` `pure`). The history channel walks `object(expression: "HEAD")` and never sees the problem; only the tree fetch uses the stored name. Because `NOT_FOUND` is identity-retryable, each of these repos was retried on all four pool identities before giving up.
@@ -31,9 +35,12 @@ Adjacent/watch families filed under `family_id = 'aider'` (429 repos, 381 misfil
 
 ### D-4 · `currently_configured` depends on hit order (C, documented 2026-11-29)
 
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): each configuration hit is judged on its own currency (`test_legacy_configuration_after_current_activity_is_not_currently_configured`).
+
 - **Where**: `detect/orchestrator.py:569-572` — `currently_configured` checks the family card's *running* `current_presence`, not the hit's own flags, so a configuration hit processed before the first current-presence hit does not set it.
 - **Evidence**: the 2026-11-29 trial found no affected repo before or after the `2026-12-01` corrections.
 - **Fix**: evaluate `semantics == "configuration" and hit.is_current and hit.metric_eligibility.get("current_presence")` per hit ("a separate small commit, with a test, and it changes no numbers").
+- **The direction that can go wrong** (added 2026-12-05). A configuration hit that is itself current and eligible sets `current_presence` on the same pass, so it is never missed. The wrong case is the reverse: a **non-current** configuration hit (a legacy or retired file) processed *after* any current hit of the same family marks the family "currently configured". Run #166: **0 of 14,123** configured (repo, family) pairs lack current configuration evidence. File hits are processed first, so the case doesn't arise in practice; it stays latent.
 
 ### D-5 · `partial_channels` shows one note per channel, not the reason a run is partial (B, new)
 
@@ -63,6 +70,8 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-11 · API crashes are "unavailable" but never "failed" (B, new)
 
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): crashed scans get `failure_class="fatal"` (`test_crashed_scans_are_classed_as_fatal`).
+
 `detect/orchestrator.py:999` calls `_failed_scan(candidate, exc)` without a `failure_class`, so the 20 crashed repos of run #166 have `failure_class = null`. The analysis `failed` total (`detection->>'failure_class' IS NOT NULL`, `serve/analysis.py::_totals`) therefore reports **0** for a run in which 20 scans raised; the repo CSV's `failure_class` column is blank for them. Git runs classify every failure (`dead`/`transient`/`local`/`fatal`). Fix: pass `failure_class="fatal"` (as `git_orchestrator._settle_scan` already does for its own crash path).
 
 ### D-12 · The pool's cost profile under-prices v2 PR queries (C, new)
@@ -81,6 +90,61 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 `detect/structured.py:_predicate_matches` first checks `bool(predicate["exists"]) != exists` and then returns `False` whenever the path is missing (`if not exists: return False`). So a predicate that asks for a key to be *absent* passes the first check and fails the second, every time. No frozen pack uses it today (all 54 `exists` predicates across `packs/` are `true`), so no stored result is affected. It would bite the first rule written as "configured without X". Fix: return `True` right after the `exists` check when `exists` is false and the predicate asks for nothing else. Add a test for that case.
 
+### D-16 · Adjacent and watch families count toward "with signal" (B, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): `Pack.headline_family_ids()` limits the headline to `active` and `legacy-only` families; the rest are listed in `other_current_families`.
+
+- **Where**: `detect/orchestrator.py:629`. `_lifecycle_projection` builds `current_families` from every family with current presence, and `_repo_document` uses that list as `agents`. Nothing filters by family category, so adjacent and watch families (Serena, SpecKit, Rulesync, Taskmaster, ChatGPT, …) count like coding agents.
+- **Evidence**: run #166 has **26 repos** "with signal" only through adjacent or watch families, and 385 carry at least one. This contradicts the stated rule "detect broadly, count narrowly" ([06 §6.9](06-trace-packs.md), [14 §14.5](14-decision-ledger.md)). X-1 records the same gap in the comparison CSV.
+- **Effect**: `repos_with_signal` is 26 too high (+0.15 pp on Rust), and family views include non-agents.
+- **Fix**: compute the headline's families from coding-agent categories only, and keep the others visible in their own list. The filter works on family ids, so it needs correct filing: under `2026-11-15` the misfiled adjacent rows carry `family_id = 'aider'` and still count (D-3).
+
+### D-17 · AI code review alone makes a repo an adopter (B, new 2026-12-05; definition decided 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): review evidence no longer makes a headline family; `review_only_families` per repo and `repos_review_only` / `repos_any_ai` in the summary.
+
+- **Where**: review-participation rules (agents' review accounts as PR reviewers or commenters, on `pr_metadata` and `issue`) are current-presence-eligible, so `current_families` and `repos_with_signal` include them. This is separate from the `bot` channel, which holds only CI and release bots (Dependabot 2,994 repos, github-actions 1,567, Renovate 285), all rejections.
+- **Evidence**: run #166 has **244 repos (1.4 pp)** whose only counted evidence is AI review: CodeRabbit 120, Codex review 95, Gemini Code Assist 23, Copilot 11, Jules 7, Sourcery 7.
+- **Effect**: since the 2026-12-05 decision ([14 §14.9](14-decision-ledger.md)), the headline is coding-agent adoption, so the code counts 244 repos the definition excludes. With D-16, Rust goes from 12,974 (73.1%) to **12,704 (71.5%)** under the `2026-12-01` family filing; replaying the stored `2026-11-15` rows gives 12,730, because that pack files adjacent families under `aider`. The code's own review-only count is 246: two more repos have only review and adjacent evidence. Review evidence also acts as "corroboration" in single-source checks. Codex review hides 365 repos whose only coding-agent Codex evidence is a `codex/` branch (1,721 → 2,086).
+- **Fix**: the headline's families skip `review_participation` evidence. Exclude the evidence, not the family: a repo with Codex review and a Codex-authored commit still counts. Add an "AI code review only" line to the summary and the analysis panel. Until the code changes, this file and [07 §7.8](07-api-detection.md) describe the current count.
+
+### D-18 · `.gitignore` lines are matched as file paths, not parsed as gitignore (B, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): `detect/gitignore.py` parses the patterns in API and git mode and tags each hit with `line` and `gitignore_class` (`tests/unit/test_gitignore_lines.py`). Spellings the old path matcher missed (`/.cursor`, `.cursor`) are stored with `normalized_only` and held out of current presence, so the headline counts exactly what it counted before until labelling measures them. Which classes count is decided after labelling.
+
+- **Where**: `detect/channels.py:265-279` passes each non-comment `.gitignore` line straight into `match_files` → `evaluate_file_rules`, as if it were a repository path.
+- **Evidence** (tested on pack `2026-11-15`):
+  - `.cursor/` matches `cursor.baseline.file.cursor`, but `.cursor` and `/.cursor` match nothing, though all three ignore the same folder.
+  - `.cursor/*` matches **two** rules (`cursor.baseline.file.cursor`, `cursor.project`).
+  - `!.claude/settings.json` (un-ignoring a file, so the team commits it) never matches.
+  - Only the root `.gitignore` is read.
+  - Every matched line carries its rule's full semantics, so an ignored folder name counts as current configuration, like a committed file.
+- **What run #166 matched**: a mix of kinds.
+  - Bare folders: `.claude/` 2,671 repos, `.codex/` 507, `.cursor/` 458.
+  - Instruction files: `CLAUDE.md` 1,143.
+  - Files a tool creates while running: `.claude/settings.local.json` 504, `.claude/worktrees/` 308, `.claude/scheduled_tasks.lock` 166.
+- **Effect**: recall depends on how a maintainer spells the line. Some repos get duplicate rows. Template boilerplate (multi-tool ignore blocks) weighs the same as deliberate local-use evidence. Under the narrow headline, 1,073 repos rest on `.gitignore` evidence alone.
+- **Fix**: parse gitignore syntax: strip a leading `/`, treat `x` and `x/` alike, handle `!` and simple globs. Record each line's class (tool artifact, instruction file, bare folder). Decide each class's eligibility from measured precision, not before.
+
+### D-19 · Traces the repo didn't make count as the repo's adoption (B, new 2026-12-05; unmeasured)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): PR evidence carries `pr_cross_repository` and `pr_author_association`; the document counts `signal_commits_before_repo_created` (`null` when the signal commits carry no dates, never 0). Headline rules for both are not changed yet: the labelled sample's `origin` field decides.
+
+- **Where**: the PR query (`detect/channels.py`, [07 §7.6](07-api-detection.md)) requests neither `isCrossRepository` nor `authorAssociation`. Commit evidence isn't checked against the repo's creation date.
+- **Evidence**:
+  - A `codex/` branch on an outside contributor's fork PR counts as the repo adopting Codex.
+  - Imported history counts too: the October false-positives work found 19 run-#99 repos whose matched commits predate the repo itself (for example `lmdb-zero`, created 2025-09-14, with 2016–2017 commits).
+- **Effect**: "the repo adopted X" overstates "someone used X on this repo" by an unknown amount.
+- **Fix**: fetch `isCrossRepository` and `authorAssociation`, which are cheap fields on the existing PR query, and store them in PR evidence. Flag commits dated before `repo_created_at`. Until then, a labelled sample can estimate the share.
+
+### D-20 · No scan-time snapshot ID for file evidence (C, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): in API mode file results carry `tree_sha` and `tree_ref` (kept for truncated trees too); in both modes history carries `head_oid`; the document stores them as `snapshot`. Git mode records no tree SHA yet.
+
+- **Where**: `enrich/trees_first.fetch_tree` receives the tree response (which carries its `sha`), but `FilePresence` keeps only paths and `truncated`. `.gitignore` is read by branch name too.
+- **Effect**: file and `.gitignore` evidence can't be pinned to the exact tree the scan saw. Labelling and replication have to reconstruct it from history at the scan date, and a rewritten branch breaks that.
+- **Fix**: store the tree SHA (and the HEAD oid the history query walked) in the repo document.
+
 ## Runtime
 
 ### R-1 · One executor thread serialises everything (D)
@@ -95,12 +159,63 @@ Ruling R30. A 5 h 40 m detection blocks every other run and every `GET /vsearch/
 
 - `.gitignore` lines count as configuration evidence: 79 of 155 `.cursorrules` matches and 18 of 20 sampled single-source `.cursor/` repos in #166 are `.gitignore` lines, often boilerplate lists — "the largest open precision issue" (2026-11-29 note).
 - Weak single-source rules: `AGENT.md` → Amp (0/30 supportive), `memory-bank/`/`memory_bank/` → Cline (0/26).
+- `codex/` branch alone: 1,721 repos rest on it for Codex when review counts as corroboration, and **2,086** under the narrow headline (D-17). The spot audit found 5 of 25 explicit.
 - No per-rule precision for 223 of 516 positive rules; lifecycle of 321 rules never source-checked.
+- The pack's own confidence fields don't flag the weak rules: `codex.branch` and `amp.baseline.file.agent-md` are both `strong` with collision risk `low`. Measured precision has to come from labelling (see "Labelling tool" below), not from these fields.
 - Products within a family are not separable for most families (Claude Code 2.3% attributable).
+
+## Labelling tool (`scripts/trace_pack_validation_sample.py`)
+
+Never run: there is no `packs/validation/` folder. The defects below would bite on first use. A revised labelling protocol was written outside this repo on 2026-12-05, in the dissecting-literature analysis. It keeps the tool's `draw` / `score` / `apply` round trip, its Wilson gate and its 60-row strata, and needs the fixes below.
+
+### L-1 · `apply` keeps only the last stratum's precision for each rule (C, certain on first `apply`; new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted) (`tests/unit/test_labelling_sampler.py`).
+
+- **Where**: `apply_scores`, `by_rule[rule_id] = item` (line 195), with strata scored in name order.
+- **Mechanism**: one rule can sit in several strata. `claude.project-tree` matches committed files (2,695 repos in run #166) **and** `.gitignore` lines (4,610). `draw` puts those in `Claude Code|file` and `Claude Code|file:gitignore`, so whichever stratum is scored last overwrites the other.
+- **Effect**: the most-used file rules would get the `.gitignore` precision (or the reverse) written into the next pack's `confidence.class`.
+- **Fix**: key validation by (rule, evidence source), or have packs treat `.gitignore` matches as their own rules. Refuse to `apply` when a rule has more than one stratum.
+
+### L-2 · A pooled stratum's precision is written as every member rule's own (B, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted).
+
+`apply_scores` gives each rule in a stratum's `rule_ids` that stratum's figure, including the pooled `other|<channel>` strata. A good rule pooled with a bad one inherits the bad figure. Fix: write pooled results as `pooled` validation, never as the rule's measured precision.
+
+### L-3 · `unsure` silently leaves the denominator (B, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted).
+
+`score_sheet` counts only `TP` and `FP` (line 145), so marking a hard case `unsure` raises precision. Fix: report precision with `unsure` excluded *and* counted as false.
+
+### L-4 · `draw` samples a population the headline doesn't count (B, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): named strata from a frozen `--groups` file, split single-source/corroborated; families filtered by *name* (correct even under the `2026-11-15` misfiling); review evidence enters only strata marked `review` and never corroborates; audit-only strata draw a small sample; the manifest carries `run_id` and `pack_version`.
+
+- **Where**: the filter is `repository_presence` (lines 80–87).
+- **Evidence**: on run #166 the design yields 62 strata and 2,990 rows. Its top-10 families include `Generic` (6,728 repos, never scored, [07 §7.7](07-api-detection.md)) and Serena (adjacent).
+- **Fix**: sample current-presence evidence of coding-agent families, without review participation (D-17).
+
+### L-5 · Rater links don't lead to the evidence (B, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): per-channel locations and blind, shuffled rater sheets.
+
+- **Where**: `github_url` sends file rows to `blob/HEAD/<path>`, which moves with the branch.
+- **Mechanism**: for `.gitignore` rows the "path" is the ignored entry (for example `.claude/`), so the link 404s or opens the wrong thing.
+- **Fix**: permalinks per channel. Send `.gitignore` rows to `.gitignore` itself at a commit, branch rows to their PR, and propagated `pr_metadata` rows to the source PR.
+
+### L-6 · No audit trail for raters (C, new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): beacon-pulse seeds; rater sheets with ID and time columns; `agree --manifest` reports agreement per group, a population-weighted overall, the per-stratum screen (at most one disagreement, no single-source flip) and the decoy trigger; `score` breaks `.gitignore` strata down by line type; `audit` draws the engineered human audit (50 vague, 25 headline, 10 clear-cut, 15 decoys; `--sizes V=20,D=5` for the pilot) with dated links.
+
+Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative controls; one row per (repo, family) across all of a family's channels. Fix: a seed published after the protocol is frozen, rater and time columns, and an agreement report.
 
 ## Exports
 
 ### X-1 · Comparison CSV columns that do not mean what their names say (B, new)
+
+**Status:** Partly fixed on branch `fix/measurement-and-labelling` (uncommitted): an unknown `history_complete` is now blank. The column renames are not done.
 
 `serve/runs.py::_integrated_row_cells`: `agents_found` / `agent_count` are filled from `document.agents` — for schema-v2 runs that is "families with **current** presence", not every family ever observed (the local variable is even named `ever_observed`); `created_at` is a second copy of `first_signal_at`; `oldest_scanned_commit_at` is always written blank although the document carries it; `history_complete` prints `false` when the value is unknown (`None`); `is_active_last_90d` and every `*_days_ago` column are relative to the moment of export, so two exports of the same run differ. Adjacent and watch families are included in `agents_found` / `agent_count` (the "count narrowly" rule is not applied). Fix: rename or fill from the right fields, emit blank for unknown, and add an `exported_at` column.
 
