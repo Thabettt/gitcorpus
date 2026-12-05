@@ -23,6 +23,7 @@ from detect.attribution import (
     match_pr_metadata,
     propagate_pr_commits,
     redact_emails,
+    redact_span,
 )
 from detect.packs import Pack, Pattern, load_pack_file
 from enrich.trees_first import FilePresence
@@ -451,3 +452,24 @@ def test_commit_message_emits_at_most_one_hit_per_commit_and_agent():
     )
     hits = match_commit_messages(PACK_2026_10_19, [("c1", message), ("c1", message)])
     assert [(h.agent, h.channel) for h in hits] == [("Cursor", "commit_trailer")]
+
+
+def test_redact_span_covers_an_address_the_span_cuts_through():
+    text = "ping jdoe@example.org now"
+    assert redact_span(text, 0, text.index(".org")) == "ping <email>"
+
+
+def test_redact_span_leaves_text_without_addresses_alone():
+    text = "you are Claude Code. Follow the rules"
+    assert redact_span(text, 8, 19) == "Claude Code"
+
+
+def test_commit_message_snippet_redacts_an_address_cut_at_the_excerpt_edge():
+    # The excerpt ends 70 characters after the match, in the middle of this address.
+    head = "Generated with Cursor"
+    line = head + " " + "x" * (80 - len(head) - 1) + " jdoe@example.org"
+    hits = match_commit_messages(PACK_2026_10_19, [("c1", line)])
+    assert [h.agent for h in hits] == ["Cursor"]
+    snippet = hits[0].evidence["snippet"]
+    assert "jdoe" not in snippet
+    assert "@" not in snippet
