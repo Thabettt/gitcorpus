@@ -26,6 +26,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from detect.attribution import redact_emails, redact_span
+
 CONTENT_CHANNEL = "content"
 CLASSIFIER_VERSION = "agents-md-v1"
 MAX_CONTENT_BYTES = 200_000
@@ -261,7 +263,7 @@ def classify_agents_md(text: str, known_agents: Iterable[str] | None = None) -> 
         title = match.group(1).strip()
         for agent in _title_agents(title, known):
             signals.setdefault(agent, []).append(
-                ContentSignal(agent, "title", title[:160], "medium")
+                ContentSignal(agent, "title", redact_emails(title)[:160], "medium")
             )
         break
 
@@ -280,8 +282,10 @@ def classify_agents_md(text: str, known_agents: Iterable[str] | None = None) -> 
             if _MULTI.search(window) or _MULTI.search(suffix) or len(found) > 1:
                 continue
             confidence = "high" if cue in {"you-are", "read-by", "written-for"} else "medium"
+            # Snippets are stored as evidence, so addresses are redacted (D-21).
+            snippet = redact_span(text, *match.span(1)).strip()[:160]
             signals.setdefault(found[0], []).append(
-                ContentSignal(found[0], cue, window[:160], confidence)
+                ContentSignal(found[0], cue, snippet, confidence)
             )
 
     # Exactly one addressed agent is the only safe attribution.
