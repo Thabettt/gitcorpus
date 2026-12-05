@@ -58,7 +58,7 @@ import os
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 N_SOLE = 40
 N_CORROBORATED = 20
@@ -87,6 +87,7 @@ RATER_COLUMNS = [
     "started_at",
     "finished_at",
 ]
+KEY_COLUMNS = ["sheet", "opaque_id", "item_id", "repo"]
 MANIFEST_COLUMNS = [
     "item_id",
     "stack",
@@ -267,27 +268,52 @@ def _truthy(value: object) -> bool:
     return str(value).strip().lower() in {"true", "1", "yes"}
 
 
-def rater_sheet(manifest: list[dict], *, rater_id: str, pulse: str) -> list[dict]:
-    """A blind, shuffled sheet of the main items for one rater (L-5).
+def rater_sheet(
+    manifest: list[dict], *, rater_id: str, pulse: str, prefix: str = "R"
+) -> tuple[list[dict], list[dict]]:
+    """A blind, shuffled sheet of the main items for one rater, and its key (L-5, L-8).
 
-    Only the item id, repo and where-to-look travel; stratum, rule, family and
-    population stay in the manifest, so the sheet never shows the detector's call.
+    Only an opaque id, the repo and where-to-look travel. Stratum, rule, family and
+    population stay in the manifest, and the manifest's own item ids, which name the
+    stratum and the decoys, stay in the key. So the sheet never shows the detector's
+    call or which items are decoys.
     """
     items = [row for row in manifest if not _truthy(row.get("reserve"))]
     items = sorted(items, key=lambda row: str(row["item_id"]))
     random.Random(stratum_seed(pulse, rater_id, "rater-sheet")).shuffle(items)
-    shown = {"item_id", "repo", "where"}
-    return [
-        {
-            column: (
-                rater_id
-                if column == "rater_id"
-                else (row.get(column, "") if column in shown else "")
-            )
-            for column in RATER_COLUMNS
-        }
-        for row in items
-    ]
+    sheet: list[dict] = []
+    key: list[dict] = []
+    for number, row in enumerate(items, start=1):
+        opaque = f"{prefix}{number:03d}"
+        shown = {"item_id": opaque, "rater_id": rater_id, "repo": row.get("repo", "")}
+        shown["where"] = row.get("where", "")
+        sheet.append({column: shown.get(column, "") for column in RATER_COLUMNS})
+        key.append(
+            {"sheet": rater_id, "opaque_id": opaque, "item_id": row["item_id"], "repo": row["repo"]}
+        )
+    return sheet, key
+
+
+def unblind(rows: list[dict], key: list[dict]) -> list[dict]:
+    """A rater's rows with the manifest item ids put back from the key (L-8).
+
+    Opaque ids repeat across raters, so the lookup is by (rater, opaque id). An id
+    the key doesn't hold raises ``KeyError`` rather than being dropped.
+    """
+    lookup = {(row["sheet"], row["opaque_id"]): row["item_id"] for row in key}
+    return [{**row, "item_id": lookup[(row["rater_id"], row["item_id"])]} for row in rows]
+
+
+def _link_shape(url: str) -> str:
+    parts = urlsplit(str(url)).path.strip("/").split("/")
+    return parts[2] if len(parts) > 2 else "repo"
+
+
+def decoy_link_shapes(audit: list[dict]) -> list[str]:
+    """Link shapes only decoys have, by which a rater could pick them out (L-8)."""
+    items = {_link_shape(row["where"]) for row in audit if row.get("audit_group") != "D"}
+    decoys = {_link_shape(row["where"]) for row in audit if row.get("audit_group") == "D"}
+    return sorted(decoys - items)
 
 
 # --- scoring (L-3) ----------------------------------------------------------------
@@ -860,6 +886,9 @@ def main() -> int:  # pragma: no cover - thin CLI over tested functions
     sheet_cmd.add_argument("--rater", required=True)
     sheet_cmd.add_argument("--pulse", required=True)
     sheet_cmd.add_argument("--out", type=Path, required=True)
+    sheet_cmd.add_argument(
+        "--key-out", type=Path, required=True, help="the opaque-id key; keep it from raters"
+    )
     score = sub.add_parser("score")
     score.add_argument("--sheet", type=Path, required=True)
     score.add_argument("--out", type=Path, help="write per-stratum scores as JSON")
@@ -867,6 +896,9 @@ def main() -> int:  # pragma: no cover - thin CLI over tested functions
     agree_cmd.add_argument("--ai", type=Path, required=True)
     agree_cmd.add_argument("--human", type=Path, required=True)
     agree_cmd.add_argument("--manifest", type=Path, help="audit manifest: per-group report")
+    agree_cmd.add_argument(
+        "--key", type=Path, action="append", help="rater-sheet key(s) to map opaque ids back"
+    )
     apply_cmd = sub.add_parser("apply")
     apply_cmd.add_argument("--catalogue", type=Path, required=True)
     apply_cmd.add_argument("--scores", type=Path, required=True)
@@ -877,17 +909,22 @@ def main() -> int:  # pragma: no cover - thin CLI over tested functions
         summarize(args.sheet, args.out)
         return 0
     if args.command == "agree":
-        ai = {row["item_id"]: row["label"] for row in _read_csv(args.ai)}
-        human = {row["item_id"]: row["label"] for row in _read_csv(args.human)}
+        key = [row for path in args.key or [] for row in _read_csv(path)]
+        ai_rows, human_rows = _read_csv(args.ai), _read_csv(args.human)
+        if key:
+            ai_rows, human_rows = unblind(ai_rows, key), unblind(human_rows, key)
+        ai = {row["item_id"]: row["label"] for row in ai_rows}
+        human = {row["item_id"]: row["label"] for row in human_rows}
         if args.manifest:
             print(json.dumps(agreement_report(ai, human, _read_csv(args.manifest)), indent=2))
         else:
             print(json.dumps(agreement(ai, human), indent=2))
         return 0
     if args.command == "rater-sheet":
-        sheet = rater_sheet(_read_csv(args.manifest), rater_id=args.rater, pulse=args.pulse)
+        sheet, key = rater_sheet(_read_csv(args.manifest), rater_id=args.rater, pulse=args.pulse)
         _write_csv(args.out, RATER_COLUMNS, sheet)
-        print(f"wrote {len(sheet)} items for {args.rater} to {args.out}")
+        _write_csv(args.key_out, KEY_COLUMNS, key)
+        print(f"wrote {len(sheet)} items for {args.rater} to {args.out}, key to {args.key_out}")
         return 0
     if args.command == "audit":
         strata = json.loads(args.groups.read_text(encoding="utf-8"))["strata"]
@@ -913,6 +950,9 @@ def main() -> int:  # pragma: no cover - thin CLI over tested functions
         )
         _write_csv(args.out, [*MANIFEST_COLUMNS, "audit_group"], audit)
         print(f"wrote {len(audit)} audit items to {args.out}")
+        shapes = decoy_link_shapes(audit)
+        if shapes:
+            print(f"warning: only decoys link to {shapes}; raters could pick them out (L-8)")
         return 0
     if args.command == "apply":
         catalogue = json.loads(args.catalogue.read_text(encoding="utf-8"))
