@@ -12,7 +12,7 @@ Severity: **A** = wrong data in a stored result · **B** = misleading label or c
 
 ### D-1 · `KeyError: 'path'` kills a whole repo's scan (A, new)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): both subscripts use `evidence.get("path")`; tests `test_detect_files_survives_multi_path_evidence` and `test_detect_files_local_survives_multi_path_evidence`. The 20 run-#166 repos still need a rescan or rebuild.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): both subscripts use `evidence.get("path")`; tests `test_detect_files_survives_multi_path_evidence` and `test_detect_files_local_survives_multi_path_evidence`. The 20 run-#166 repos were rescanned on 2026-12-05 as run 175 (import run 174; pack `2026-11-15`, code `e5f977e`, one token): no crash, 1 repo gone, 19 with signal and 17 with evidence of use. Run #166 itself is unchanged.
 
 - **Where**: `detect/channels.py:281-283` (`hit_paths = sorted({hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"})`), fed by `detect/structured.py:494-497`.
 - **Mechanism**: for a schema-v2 pack, `match_files` → `evaluate_file_rules` emits `{"source": "tree", "paths": [...]}` (plural) when a rule matches through more than one path — `relationship` rules (`same_stem`, `same_tree`) and multi-clause `allOf`. The subscript raises `KeyError`, which none of `detect_files`'s `except` clauses catch (`RequestFailed`, `PartialResultsError`, `ThrottledError`, `httpx.HTTPError`), so it escapes `_scan_repo`; `run_detection` turns it into `_failed_scan` — **every channel of that repo is lost**, not just `file`.
@@ -153,6 +153,14 @@ Held-back hits get their own labelling stratum (L-7 below). Which classes count 
 - **Effect**: file and `.gitignore` evidence can't be pinned to the exact tree the scan saw. Labelling and replication have to reconstruct it from history at the scan date, and a rewritten branch breaks that.
 - **Fix**: store the tree SHA (and the HEAD oid the history query walked) in the repo document.
 
+### D-21 · Instruction-file excerpts aren't e-mail-redacted (C, new 2026-12-05)
+
+**Status:** Open.
+
+- **Where**: `detect/content_attribution.py` builds `ContentSignal` snippets from `AGENTS.md`-style files (`title[:160]`, `window[:160]`, lines 264 and 284). `channels.py` and `local_channels.py` store them as the `content` evidence `snippet` without calling `redact_emails` (`detect/attribution.py:378`), which commit-message and footer excerpts go through.
+- **Effect**: an instruction file that names a maintainer's address near a matched cue would put that address into `detection_evidence`. That breaks the redaction contract (09) and the ethics statement. Run #166 is unaffected: it ran in fast content mode and stores no such excerpts. A scan of its evidence finds e-mail-like strings only in agent co-author identities (288,516 rows, every one created by an agent-identity rule).
+- **Fix**: pass content snippets through `redact_emails`, with a test that a snippet holding an address stores `<email>`; scan stored evidence for addresses before any export.
+
 ## Runtime
 
 ### R-1 · One executor thread serialises everything (D)
@@ -226,6 +234,15 @@ Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative contro
 
 - **Where**: `draw_candidates` selected only current-presence evidence, and D-18 holds parser-only finds out of current presence.
 - **Effect**: "held out until labelling measures them" could never resolve, so those spellings would stay uncounted for good.
+
+### L-8 · Rater sheets can reveal the stratum and the decoys (B, new 2026-12-05)
+
+**Status:** Open (worked around in the Rust pilot, in part).
+
+- **Where**: `allocate` builds item IDs as `<stack>:<stratum>:<substratum>[:<line class>]:<n>`, and `audit_sample` names decoys `<stack>:D:<n>`. `rater_sheet` shows `item_id` to the rater. Separately, each item's `where` link has its channel's shape: a branch item links to its PR, a decoy (a `Generic` file) to the file's history at the scan date.
+- **Effect**: a rater can read the stratum, whether an item is single-source or corroborated, and which items are decoys. That breaks the blinding the protocol requires (labelling protocol §7) and that L-5 meant to provide. In an audit drawn from a single channel, link shape alone gives the decoys away: in the Rust pilot all 20 real items link to PRs and all 5 decoys to commit histories.
+- **Workaround**: the pilot's sheets use opaque IDs (A01…, H01…, T01…) with a separate key file (`thisisjustthebeginning/dissecting-literature-analysis/pilot/`). The link shapes were left as they are, so the pilot's decoy result is reported as weak.
+- **Fix**: give sheets opaque IDs and write the mapping to a key file beside the manifest, with a test that no sheet ID contains a stratum, sub-stratum or `D`. Check that every decoy link shape also occurs among the real items (true once an audit includes file strata), or the decoys can be told apart.
 
 ## Exports
 
