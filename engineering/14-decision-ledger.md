@@ -120,7 +120,7 @@ Every significant engineering decision in one place: what was chosen, what was r
 
 ## 14.9 Measurement definitions and validation (2026-12-05)
 
-Recorded from the dissecting-literature analysis (outside this repo). **Decided** rows are rulings; **proposed** rows are the analysis's recommendation, not yet ruled. The narrow headline, its two bounds and the labelling tool are implemented on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet); [07 §7.7–7.8](07-api-detection.md) describes the new count. Stored runs, #166 included, keep the definition they were scanned under.
+Recorded from the dissecting-literature analysis (outside this repo). **Decided** rows are rulings; **proposed** rows are the analysis's recommendation, not yet ruled. The narrow headline, its two bounds and the labelling tool are implemented on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`); [07 §7.7–7.8](07-api-detection.md) describes the new count. Stored runs, #166 included, keep the definition they were scanned under.
 
 | Decision | Rejected | Why / evidence | Where |
 |---|---|---|---|
