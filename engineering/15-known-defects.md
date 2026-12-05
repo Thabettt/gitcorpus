@@ -171,6 +171,14 @@ Ruling R30. A 5 h 40 m detection blocks every other run and every `GET /vsearch/
 
 `recover_orphaned_runs` marks queued/running rows `failed: orphaned`. API detections do not checkpoint, so a restart throws away hours of work — runs #164 (3 h) and #165 (2 h 56 m) on corpus #87 were both lost this way on 2026-11-15 before #166 succeeded. Git/hybrid detections keep clean per-repo checkpoints and resume.
 
+### R-3 · Parallel shard flushes could collide on a new owner (C, new 2026-12-05)
+
+**Status:** Fixed on `main` (2026-12-05): `_upsert_owners` takes a transaction-level advisory lock (`pg_advisory_xact_lock`) first, so owner upserts run one at a time. Test `test_owner_upserts_wait_for_each_other`.
+
+- **Where**: `store/upserts._upsert_owners` reads which owners exist, then inserts the rest with `ON CONFLICT (id)`. Discovery shards flush in parallel threads (`discover/pipeline.run_search_discovery`), and one owner can have repos in several date shards.
+- **Evidence**: CI run 47549712215 (commit `c8b601d`, docs only) failed on Linux in `test_planner_targets_created_windows_from_the_page_budget` with `UniqueViolation` on `owners_login_key`, raised from `_upsert_owners`. Two flushes both saw the owner as new; the second insert hit the non-arbiter `login` index. It didn't reproduce locally in 60 rounds of 12 simultaneous flushes, so the test pins the lock rather than the race.
+- **Effect**: an unhandled error ends the whole discovery run.
+
 ## Packs and precision (open research questions, not bugs)
 
 - `.gitignore` lines count as configuration evidence: 79 of 155 `.cursorrules` matches and 18 of 20 sampled single-source `.cursor/` repos in #166 are `.gitignore` lines, often boilerplate lists — "the largest open precision issue" (2026-11-29 note).
