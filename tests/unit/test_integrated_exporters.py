@@ -79,3 +79,67 @@ def test_csv_builder_keeps_a_missing_commit_ratio_blank(from_csvs):
     assert from_csvs.optional_float(None) == ""
     assert from_csvs.optional_float("0.25") == 0.25
     assert from_csvs.optional_float("0") == 0.0
+
+
+# --- Two-bound headline and the separate lines, per repo ---------------------------
+
+_USED = {
+    "agents": ["Claude"],
+    "use_evidence_families": ["Claude"],
+    "review_only_families": [],
+    "other_current_families": [],
+}
+_CONFIGURED = {**_USED, "use_evidence_families": []}
+_REVIEW_ONLY = {
+    "agents": [],
+    "use_evidence_families": [],
+    "review_only_families": ["CodeRabbit"],
+    "other_current_families": ["Serena", "SpecKit"],
+}
+_OLD = {"agents": ["Claude"]}  # a document written before these fields existed
+
+
+@pytest.mark.parametrize(
+    "document, expected",
+    [
+        (_USED, ("true", "false", "")),
+        (_CONFIGURED, ("false", "false", "")),
+        (_REVIEW_ONLY, ("false", "true", "Serena|SpecKit")),
+        (_OLD, ("", "", "")),
+    ],
+)
+def test_db_builder_writes_the_lower_bound_and_separate_lines(from_db, document, expected):
+    assert from_db.headline_cells(document) == expected
+
+
+@pytest.mark.parametrize(
+    "document, expected",
+    [
+        (_USED, ("true", "false", "")),
+        (_REVIEW_ONLY, ("false", "true", "Serena|SpecKit")),
+        (_OLD, ("", "", "")),
+    ],
+)
+def test_compare_export_writes_the_lower_bound_and_separate_lines(document, expected):
+    from datetime import UTC, datetime
+
+    from serve import runs
+
+    header = runs.INTEGRATED_CSV_HEADER
+    row = [None] * 25
+    row[1] = "octo/one"
+    row[11] = document
+    cells = runs._integrated_row_cells(tuple(row), "Rust", datetime(2026, 12, 5, tzinfo=UTC))
+    assert len(cells) == len(header)
+    got = tuple(cells[header.index(name)] for name in _NEW_COLUMNS)
+    assert got == expected
+
+
+_NEW_COLUMNS = ("use_evidence_present", "review_only", "other_agents")
+
+
+def test_every_integrated_builder_carries_the_new_columns(from_db, from_csvs):
+    from serve import runs
+
+    for header in (runs.INTEGRATED_CSV_HEADER, from_db.COLUMNS, from_csvs.COLUMNS):
+        assert all(name in header for name in _NEW_COLUMNS)
