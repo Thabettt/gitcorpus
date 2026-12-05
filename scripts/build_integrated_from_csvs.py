@@ -53,7 +53,7 @@ COLUMNS = [
     "historical_only_count",
     "authored_commits_by_agent",
     "first_signal_at", "created_at",
-    "oldest_scanned_commit_at", "last_signal_at",
+    "oldest_scanned_commit_at",
     "repo_created_at", "pushed_at",
     "first_signal_month", "first_signal_days_ago",
     "repo_age_days", "age_at_adoption_days",
@@ -114,6 +114,7 @@ def aggregate_evidence(evidence_csv: Path):
                             (best-effort reconstruction of the JS/TS JSON)
     """
     family_counts:  dict[str, Counter] = defaultdict(Counter)
+    agent_name_counts: dict[str, Counter] = defaultdict(Counter)
     channel_sets:   dict[str, set]     = defaultdict(set)
     semantic_sets:  dict[str, set]     = defaultdict(set)
     authored_by_agent: dict[str, Counter] = defaultdict(Counter)
@@ -140,6 +141,12 @@ def aggregate_evidence(evidence_csv: Path):
 
             if family and family not in ("Rejected/noise", "Generic"):
                 family_counts[full_name][family] += 1
+            # Fallback: some older detect builds leave family_name blank on
+            # branch evidence even though the `agent` column names the agent
+            # (e.g. branch=codex/foo with agent=Codex, family_name=""). Record
+            # agent names separately so we can recover them downstream.
+            if agent and agent not in ("Rejected/noise", "Generic"):
+                agent_name_counts[full_name][agent] += 1
             if channel:
                 channel_sets[full_name].add(channel)
             if semantics:
@@ -160,7 +167,7 @@ def aggregate_evidence(evidence_csv: Path):
     )
     return (family_counts, channel_sets, semantic_sets,
             evidence_totals, has_agents_md, authored_by_agent,
-            has_generic_marker)
+            has_generic_marker, agent_name_counts)
 
 
 def main() -> int:
@@ -202,7 +209,7 @@ def main() -> int:
     print("Aggregating evidence CSV ...", file=sys.stderr)
     (family_counts, channel_sets, semantic_sets,
      evidence_totals, has_agents_md, authored_by_agent,
-     has_generic_marker) = aggregate_evidence(evidence_csv)
+     has_generic_marker, agent_name_counts) = aggregate_evidence(evidence_csv)
 
     n_total = 0
     n_agentic = 0
@@ -235,6 +242,15 @@ def main() -> int:
             current_activity   = parse_pipe(row.get("current_activity"))
             historical_activity = parse_pipe(row.get("historical_activity"))
 
+            # Recover agent names that older detect builds left out of the
+            # repo-level `ever_observed` list (branch evidence tagged by
+            # `agent` but with blank `family_name`). Union preserves existing
+            # entries and adds any names found only in the evidence stream.
+            recovered = sorted(agent_name_counts.get(full_name, Counter()).keys())
+            if recovered:
+                merged = {*ever_observed, *recovered}
+                ever_observed = sorted(merged)
+
             # Lifecycle counts (these are pipe-lists of agent families in the
             # detect CSV export, matching one tag per family).
             review_cnt   = len(parse_pipe(row.get("review_participation")))
@@ -251,7 +267,24 @@ def main() -> int:
             country = (row.get("country") or "").strip()
             if not country and iso:
                 country = country_name(iso) or ""
-            geo_conf = (row.get("geo_confidence") or "").strip()
+            # Normalise to Go's 4-tier vocabulary {high, medium, low, none}.
+            # Newer detect builds emit match-method labels; collapse them so
+            # all stacks share one comparable scale.
+            _raw_geo = (row.get("geo_confidence") or "").strip().lower()
+            _GEO_TIER = {
+                "exact-iso": "high",
+                "name": "high",
+                "gazetteer-city": "medium",
+                "region": "medium",
+                "weak": "low",
+                "unmatched": "none",
+                "high": "high",
+                "medium": "medium",
+                "low": "low",
+                "none": "none",
+                "": "none",
+            }
+            geo_conf = _GEO_TIER.get(_raw_geo, "none")
             inc_grp = income_group(iso) if iso else ""
             if country:
                 n_country += 1
@@ -259,6 +292,9 @@ def main() -> int:
             # Primary agent: most common family across evidence rows.
             fc = family_counts.get(full_name, Counter())
             primary = fc.most_common(1)[0][0] if fc else ""
+            if not primary:
+                anc = agent_name_counts.get(full_name, Counter())
+                primary = anc.most_common(1)[0][0] if anc else ""
 
             # Evidence shape — prefer repo-level counts from repos CSV.
             ch_rows = {
@@ -342,7 +378,6 @@ def main() -> int:
                 "first_signal_at":            first_signal,
                 "created_at":                 first_signal,
                 "oldest_scanned_commit_at":   "",   # not present in CSV export
-                "last_signal_at":             "",
                 "repo_created_at":            repo_created,
                 "pushed_at":                  pushed_at,
                 "first_signal_month":         iso_month(first_signal),

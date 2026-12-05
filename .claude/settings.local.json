@@ -80,7 +80,19 @@
       "Bash(gs -dBATCH -dNOPAUSE -sDEVICE=png16m -r100 -dFirstPage=43 -dLastPage=49 -sOutputFile=page_%03d.png /Users/mano/Desktop/e2e-tool/bachelor_thesis/main.pdf)",
       "Bash(gs -sDEVICE=png16m -r150 -dFirstPage=32 -dLastPage=32 -o /tmp/pdfpages/page_32.png main.pdf)",
       "Bash(gs -sDEVICE=png16m -r150 -dFirstPage=48 -dLastPage=48 -o /tmp/pdfpages/page_48.png main.pdf)",
-      "Bash(gs -sDEVICE=png16m -r120 -dFirstPage=59 -dLastPage=72 -o /tmp/rpages/page_%d.png main.pdf)"
+      "Bash(gs -sDEVICE=png16m -r120 -dFirstPage=59 -dLastPage=72 -o /tmp/rpages/page_%d.png main.pdf)",
+      "Bash(biber main *)",
+      "Bash(unzip -p \"/Users/mano/Desktop/e2e-tool/integrated_datasets/docs/[Resource] How to Structure the Thesis \\(ENG _ INF\\).docx\" word/document.xml)",
+      "Bash(echo \"Exit: $?\")",
+      "Bash(biber --debug main)",
+      "Bash(find *)",
+      "Bash(PYTHONPATH=src python *)",
+      "Bash(GITCORPUS_PORT=8765 PYTHONPATH=src python *)",
+      "Bash(lsof -nP -iTCP:8765 -sTCP:LISTEN)",
+      "Bash(lsof -nP -iTCP:8000 -sTCP:LISTEN)",
+      "Bash(kill 62949)",
+      "Bash(git ls-files *)",
+      "Bash(git rm *)"
     ]
   }
 }

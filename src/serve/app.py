@@ -1135,7 +1135,7 @@ def create_app(
 
     register_corpora(application, engine_factory=engine_for)
     register_analysis(application, engine_factory=engine_for)
-    register_compare(application)
+    register_compare(application, engine_factory=engine_for)
     register_guide(application, engine_factory=engine_for, health_snapshot=health_snapshot)
 
     from serve.detect import register_detect
