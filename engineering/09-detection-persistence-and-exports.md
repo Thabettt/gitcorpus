@@ -48,7 +48,7 @@ Redaction contract (dev log 2026-10-14): no commit-author or committer **email**
 
 | File | Bytes (#166) | Content |
 |---|---:|---|
-| `bundle.json` | 83,502,262 | `{filter, filter_hash, run_id, ran_at, api_version, total_count, fetched, incomplete, items[], field_stats, timings}`; for detect runs `items` are run-item snapshots with the `detection` document (every bundle holds snapshots, never raw upstream JSON: [15](15-known-defects.md) X-3); `field_stats = {points: {phase: {points, responses}}, token_pool}` |
+| `bundle.json` | 83,502,262 | `{filter, filter_hash, run_id, ran_at, code_version, api_version, total_count, fetched, incomplete, items[], field_stats, timings}` (`code_version` since PR #6, [01 §1.3](01-runtime-substrate.md); absent from #166's); for detect runs `items` are run-item snapshots with the `detection` document (every bundle holds snapshots, never raw upstream JSON: [15](15-known-defects.md) X-3); `field_stats = {points: {phase: {points, responses}}, token_pool}` |
 | `corpus.csv` | 1,683,605 | `id, full_name, stargazers, pushed_at, archived, language, license_spdx, country_iso, geo_confidence, country` (UTF-8 with BOM) |
 | `detections.csv` | 443,473,150 | the flat evidence schema below, streamed from the DB at completion time |
 
@@ -69,7 +69,7 @@ The bundle's `detections.csv` is a point-in-time artifact; **exports never serve
 | `detections-json` | streamed JSON array, one object per evidence row (`[`, `,`, `]` across partitions; `ensure_ascii=False`; `[]` when empty) | 756,215 |
 | `csv` | repo rollup CSV, 46 columns | 17,757 |
 | `json` | repos with their `detection` documents | 17,757 |
-| `comparison` | the "integrated" per-repo CSV for Compare stacks, 56 columns, optional `stack` label | 17,757 |
+| `comparison` | the "integrated" per-repo CSV for Compare stacks, 59 columns, optional `stack` label | 17,757 |
 
 For **find** runs, `json`/`csv` stream the bundle file if present, else regenerate (and `/vsearch/runs/{hash}/export` is restricted to `json|csv`).
 
@@ -103,10 +103,10 @@ Corpus fields (`repo_id … country`), then `has_signal` (= non-empty `agents`),
 
 ### The comparison ("integrated") schema (`INTEGRATED_CSV_HEADER`, 59 columns)
 
-Built for the Compare stacks page and the offline integrated datasets (`integrated_datasets/corpus_integrated_*.csv`, `scripts/build_integrated_csv.py`): `full_name, owner_login, stack, primary_language, stars, commits, authored_commits, commit_ratio, country, country_iso, geo_confidence, income_group, agentic_present, commit_adoption, adoption_level, agents_md_marker, agents_md_only, agents_found, current_agents, configured_agents, primary_agent, agent_count, current_agent_count, configured_agent_count, channels_count, channels_fired, evidence_count, evidence_semantics, has_*_evidence ×5, has_agents_md, review_participation_count, orchestration_only_count, legacy_markers_count, recovery_checkpoint_count, ambiguous_lineage_count, historical_only_count, authored_commits_by_agent, first_signal_at, created_at, oldest_scanned_commit_at, repo_created_at, pushed_at, first_signal_month, first_signal_days_ago, repo_age_days, age_at_adoption_days, days_since_push, is_active_last_90d, history_coverage, history_complete, is_archived, license_spdx`.
+Built for the Compare stacks page and the offline integrated datasets (`integrated_datasets/corpus_integrated_*.csv`, `scripts/build_integrated_csv.py`): `full_name, owner_login, stack, primary_language, stars, commits, authored_commits, commit_ratio, country, country_iso, geo_confidence, income_group, agentic_present, commit_adoption, adoption_level, agents_md_marker, agents_md_only, agents_found, current_agents, configured_agents, primary_agent, agent_count, current_agent_count, configured_agent_count, channels_count, channels_fired, evidence_count, evidence_semantics, has_*_evidence ×5, has_agents_md, review_participation_count, orchestration_only_count, legacy_markers_count, recovery_checkpoint_count, ambiguous_lineage_count, historical_only_count, authored_commits_by_agent, first_signal_at, created_at, oldest_scanned_commit_at, repo_created_at, pushed_at, first_signal_month, first_signal_days_ago, repo_age_days, age_at_adoption_days, days_since_push, is_active_last_90d, history_coverage, history_complete, is_archived, license_spdx, use_evidence_present, review_only, other_agents`. The offline builders (`build_integrated_csv.py`, `build_integrated_from_csvs.py`) write 60: they add `last_signal_at` after `oldest_scanned_commit_at`, always blank ("not available at per-repo granularity").
 
 Derivations worth knowing (`_integrated_row_cells`):
-- The last three columns, added on branch `fix/measurement-and-labelling` (decision ledger 14.9), are `use_evidence_present`, `review_only` and `other_agents`:
+- The last three columns, added in PR #6 (decision ledger 14.9), are `use_evidence_present`, `review_only` and `other_agents`:
   - `use_evidence_present`: the repo is in the headline's lower bound (non-empty `use_evidence_families`);
   - `review_only`: no coding-agent family, but an AI review agent;
   - `other_agents`: adjacent, watch and other non-agent families, pipe-joined.

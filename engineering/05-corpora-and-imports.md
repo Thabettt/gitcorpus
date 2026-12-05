@@ -28,6 +28,8 @@ run #87  (find/import, 2026-10-16)  "import: repos_rust.csv", 17,757 rows, skipp
          ├─ #164  api pool4, 2026-11-15 full            failed: orphaned (restart)
          ├─ #165  api pool4, 2026-11-15 full            failed: orphaned (restart)
          └─ #166  api pool4, 2026-11-15 fast            partial — 756,215 rows   ◀ the reference run
+run #174 (find/import, 2026-12-05)  the 20 repos whose #166 scans crashed (see 15, D-1), 20 rows, real ids
+         └─ #175  api single token, 2026-11-15 fast     partial (1 repo gone) — 19 with signal, 17 with evidence of use
 ```
 
 (Run ids, statuses and dates from the `runs` table; corpus rows from `corpora`.)

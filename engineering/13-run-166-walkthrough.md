@@ -91,7 +91,8 @@ Identity retries ([07 §7.5](07-api-detection.md)): 18,623 dispatches for 17,757
 
 | Finding | Value | Read with |
 |---|---|---|
-| Repos with ≥ 1 currently present agent family | 12,974 / 17,757 (73.1%); 74.0% of readable | v2 "current presence" definition ([07 §7.7](07-api-detection.md)) |
+| Repos with ≥ 1 currently present agent family | 12,974 / 17,757 (73.1%); 74.0% of readable | v2 "current presence" definition ([07 §7.7](07-api-detection.md)), as stored |
+| Coding-agent adoption, the two bounds decided 2026-12-05 | 12,704 (71.5%) configured or used; 10,033 (56.5%) with evidence of use | #166's stored evidence replayed through PR #6's projection with the `2026-12-01` filing ([07 §7.8](07-api-detection.md), [14 §14.9](14-decision-ledger.md)); the stored summary keeps the broad count |
 | Most common family | Claude Code, 10,941 repos (61.6%) | 97.7% of those repos can't be attributed to one Claude product ([06 §6.11](06-trace-packs.md)) |
 | Others | Codex 3,994 · Copilot 1,579 · Cursor 1,579 · CodeRabbit 1,143 · Gemini/Antigravity 782 · OpenCode 632 · Devin 375 · Serena 277 (adjacent) · Pi 217 | Amp's 216 includes ~142 repos resting only on `AGENT.md` (0/30 supportive in the spot audit) |
 | Overall commit ratio, last 100 commits | 0.1826 → "consistent" | window, not history; noise and bot commits excluded |
@@ -99,4 +100,4 @@ Identity retries ([07 §7.5](07-api-detection.md)): 18,623 dispatches for 17,757
 | Earliest dated signal | 2024-11-19T04:14:05Z | bounded observation, not first use |
 | Country coverage | 47.8% | self-reported owner location, inferred conservatively |
 
-Known corrections pending: rebuilding #166 under pack `2026-12-01` would change *ever observed* 29,871 → 29,888, *currently configured* 14,123 → 14,140, *historical activity* 243 → 104, *legacy markers* 223 → 84, and repos with `family_id = 'aider'` 429 → 48, leaving repos-with-signal at 12,974 ([06 §6.10](06-trace-packs.md)). Re-scanning the 20 crashed and 20 stale-ref repos after fixing D-1/D-2 would recover their evidence.
+Known corrections pending: rebuilding #166 under pack `2026-12-01` would change *ever observed* 29,871 → 29,888, *currently configured* 14,123 → 14,140, *historical activity* 243 → 104, *legacy markers* 223 → 84, and repos with `family_id = 'aider'` 429 → 48, leaving repos-with-signal at 12,974 ([06 §6.10](06-trace-packs.md)). D-1 and D-2 are fixed (PR #6). The 20 crashed repos were rescanned on 2026-12-05 as run #175 (import run #174; #166's settings, one token, code `e5f977e`): no crash, one repo gone, 19 with signal and 17 with evidence of use, so #166 plus #175 gives 12,723 (71.7%) and 10,050 (56.6%). The 20 stale-ref repos have not been rescanned. The rebuild is superseded by the cluster's plan of one confirmatory re-run on the post-labelling pack ([06 §6.10](06-trace-packs.md)).

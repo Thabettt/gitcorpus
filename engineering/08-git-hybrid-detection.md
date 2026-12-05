@@ -57,6 +57,8 @@ dedupe → _RepoScan → _repo_document (the same function the API path uses)
 finally: phase metrics line, close session, release a reserved fleet permit
 ```
 
+Three PR #6 changes apply to git and hybrid runs exactly as to API runs: `.gitignore` text goes through `detect/gitignore.gitignore_evidence` (every line the old reader counted keeps counting; parser-only finds are held out, D-18); multi-path file evidence no longer crashes the probe list (`local_channels.py` reads `evidence.get("path")`, D-1); and the document's `snapshot.head_oid` records the commit the walk started from (D-20; git mode records no tree SHA). Because `_repo_document` is shared, a git run's documents and summary carry the coding-agent headline and its two bounds ([07 §7.7–7.8](07-api-detection.md)); runs #99 and #101 predate it and store the broad list.
+
 **`clone_lean`** (`gitio.py:441`): `git clone --quiet --single-branch --no-checkout --no-tags --depth=<depth> --filter=blob:none https://github.com/<o>/<r>.git <abs dest>`, run with `cwd = dest.parent` and an absolute dest ("git resolves the destination relative to the working directory it is started in"). Measured on a 30-repo stratified sample: 0.07–5.4 MB per repo (a 1.4 GB repo cloned to 0.9 MB), 1–4 s each; ~4 GiB projected if all kept, < 1 GB peak with scan-and-delete; full clones of the corpus would be ~693 GiB (median 5.8 MB; the 1,000 largest hold 63% of bytes; largest 24 GB). The clone estimator uses `CloneMode.DETECT` factor **0.006 × stored `size_kb`** (`enrich/cloner.py:43`).
 
 **`git_env()`** (`gitio.py:90`) — every git child gets:
@@ -121,7 +123,7 @@ Blob reads use the same idea (`_read_blobs_batch`): one `cat-file --batch` for e
 
 ## 8.6 The fleet: processes, threads, admission, gate, breaker
 
-`run_git_detection` (`git_orchestrator.py:945`) chooses between a thread pool and a **multi-process fleet**. The fleet is used when `cfg.processes > 1`, no test doubles are injected, and `os.name == "nt"`. The serve layer passes `processes=4` and `workers=settings.detect_concurrency` (64 under the corpus preset).
+`run_git_detection` (`git_orchestrator.py:946`) chooses between a thread pool and a **multi-process fleet**. The fleet is used when `cfg.processes > 1`, no test doubles are injected, and `os.name == "nt"`. The serve layer passes `processes=4` and `workers=settings.detect_concurrency` (64 under the corpus preset).
 
 ```
 parent (executor thread)

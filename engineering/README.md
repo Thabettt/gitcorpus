@@ -2,14 +2,16 @@
 
 This folder takes the whole system apart, piece by piece, and writes down every engineering decision that holds it together: what each piece does, the exact constant it uses, why that constant and not another, what failed before it, and which test, measurement or incident pins it. It is not an API spec and not a user guide — it is the exploded diagram you want before changing anything.
 
-**How it was written.** Every claim was checked against the source at commit `ef87a28` (2026-12-03) and, where numbers describe a real run, against the live PostgreSQL database (`runs`, `run_items`, `detection_evidence`, `detection_repo_filters`, `detection_checkpoints`, `analysis_snapshots`, `audit_log`, `trace_packs`, `app_settings`, `corpora`) and the run bundles on disk. Test counts were re-collected with pytest, and CI status read from the GitHub Actions history. Where the markdown docs and the code disagree, the code wins and the disagreement is called out. Code references are `src/`-relative `file:line` unless another root is given. Defects found while tracing are collected in [15](15-known-defects.md); several were not documented anywhere before.
+**How it was written.** Every claim was first checked against the source at commit `ef87a28` (2026-12-03) and, where numbers describe a real run, against the live PostgreSQL database (`runs`, `run_items`, `detection_evidence`, `detection_repo_filters`, `detection_checkpoints`, `analysis_snapshots`, `audit_log`, `trace_packs`, `app_settings`, `corpora`) and the run bundles on disk. Test counts were re-collected with pytest, and CI status read from the GitHub Actions history. Where the markdown docs and the code disagree, the code wins and the disagreement is called out. Code references are `src/`-relative `file:line` unless another root is given. Defects found while tracing are collected in [15](15-known-defects.md); several were not documented anywhere before.
+
+**Revised 2026-12-06 against `dc2804e`** (`main` after PR #6, PR #7 and R-3). Every `file:line` reference was mapped from the code it was written against to `dc2804e` (46 renumbered, two rewritten where a fix replaced the code), every backticked name and path was checked to still exist, and statuses, test counts and CI state were brought up to date.
 
 ## The running example
 
 Every file follows one real measurement:
 
 - **Corpus — run #87**: a frozen 17,757-repository Rust corpus, imported from `repos_rust.csv` on 2026-10-16 — the population of live search run #9 (`created:>=2025-02-24 language:rust`, `min_stars 4`, `min_commits 50`, `min_language_bytes 175000`) minus 38 repos of index drift ([05](05-corpora-and-imports.md)).
-- **Detection — run #166**: API method, pack `2026-11-15`, eight channels, `scan_mode: "fast"`, windows 100/100/100, four-account token pool; 2026-11-15 15:38:35 → 21:18:42 (5 h 40 m) against a 6.17 h estimate. It wrote 17,757 run items, 756,215 evidence rows, 38,628 facets and one analysis snapshot; found a currently-present agent family in 12,974 repos (73.1%); spent 101,189 API responses and 126,799 GraphQL points with **zero** secondary-limit hits; and ended `partial` because 219 repos were unavailable (179 gone, 20 stale-branch file 404s, 20 crashed scans) and 28 `AGENTS.md` files exceeded the content cap ([13](13-run-166-walkthrough.md)).
+- **Detection — run #166**: API method, pack `2026-11-15`, eight channels, `scan_mode: "fast"`, windows 100/100/100, four-account token pool; 2026-11-15 15:38:35 → 21:18:42 (5 h 40 m) against a 6.17 h estimate. It wrote 17,757 run items, 756,215 evidence rows, 38,628 facets and one analysis snapshot; found a currently-present agent family in 12,974 repos (73.1%) — under the narrow headline decided on 2026-12-05 that is 12,704 (71.5%) configured or used and 10,033 (56.5%) with evidence of use ([07 §7.8](07-api-detection.md), [14 §14.9](14-decision-ledger.md)); spent 101,189 API responses and 126,799 GraphQL points with **zero** secondary-limit hits; and ended `partial` because 219 repos were unavailable (179 gone, 20 stale-branch file 404s, 20 crashed scans) and 28 `AGENTS.md` files exceeded the content cap ([13](13-run-166-walkthrough.md)).
 
 The git runs on the same corpus (#99, #101) supply the numbers where git and hybrid detection differ ([08](08-git-hybrid-detection.md)).
 
@@ -37,10 +39,10 @@ The git runs on the same corpus (#99, #101) supply the numbers where git and hyb
 | 09 | [Persistence and exports](09-detection-persistence-and-exports.md) | per-repo transactions, indexing an append-only table, the detail page, the bundle, every export format and schema, the evidence API, the start-detection contract |
 | 10 | [Analysis](10-analysis.md) | populations, the 13 headline measures, the 6 diagnostics, the snapshot cache, run #166's findings, Compare stacks |
 | 11 | [Console](11-console.md) | stack, information architecture, no-auth security posture, health and polling, the run page, other pages, page performance rules |
-| 12 | [Quality gates](12-quality-gates.md) | suites, database safety, structural gates, golden snapshots and the OpenAPI pin, lint/types/coverage, CI and its current red status, research gates, process |
+| 12 | [Quality gates](12-quality-gates.md) | suites, database safety, structural gates, golden snapshots and the OpenAPI pin, lint/types/coverage, CI (green since PR #5), research gates, process |
 | 13 | [Run #166 walkthrough](13-run-166-walkthrough.md) | the reference run from submit to analysis, with audit-log telemetry |
 | 14 | [Decision ledger](14-decision-ledger.md) | every major decision: chosen, rejected, why, evidence, link |
-| 15 | [Known defects](15-known-defects.md) | defects in detection, runtime, exports and CI, plus open research questions, each with location, evidence and fix |
+| 15 | [Known defects](15-known-defects.md) | defects in detection, runtime, the labelling tool, exports and CI, plus open research questions, each with location, evidence, fix and status |
 | 16 | [Constants index](16-constants-index.md) | every tunable number with `file:line`, and every environment variable |
 
 ## Conventions
