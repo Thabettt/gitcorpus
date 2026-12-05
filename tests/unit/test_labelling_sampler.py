@@ -481,3 +481,62 @@ def test_agreement_report_screens_each_stratum_and_checks_decoys(tool):
     assert report["decoys"]["verdict"] == "double the audit"
     assert set(report["groups"]) == {"V", "H", "D"}
     assert "weighted_percent_agreement" in report
+
+
+# --- Held-back evidence: matches only the .gitignore parser finds (D-18) ------------
+
+
+def test_held_back_gitignore_evidence_gets_its_own_stratum_and_never_corroborates(tool):
+    held = _stored("o/a", "Claude Code", "claude.project", channel="file", source="gitignore")
+    held["held_out"] = True
+    tree = _stored("o/a", "Claude Code", "claude.project-tree", channel="file", source="tree")
+    candidates = tool.build_candidates([held, tree], None, headline_names=None)
+    by_rule = {row["rule_id"]: row for row in candidates}
+    assert by_rule["claude.project"]["stratum"] == tool.HELD_OUT_STRATUM
+    # Held-back evidence doesn't count, so it can't corroborate the committed file...
+    assert by_rule["claude.project-tree"]["sole"] is True
+    # ...and it is not single-source when the family has counted evidence.
+    assert by_rule["claude.project"]["sole"] is False
+
+
+def test_held_back_stratum_draws_a_small_sample(tool):
+    rows = _candidates(50, 0, stratum=tool.HELD_OUT_STRATUM)
+    for row in rows:
+        row["source"] = "gitignore"
+        row["line_class"] = "folder"
+    main = [row for row in tool.allocate(rows, pulse="p", stack="rust") if not row["reserve"]]
+    assert len(main) == tool.HELD_OUT_SIZE == 20
+
+
+def test_held_back_stratum_is_scored_on_its_own_line(tool, tmp_path):
+    sheet = tmp_path / "settled.csv"
+    with sheet.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["stratum", "label", "rule_id", "source"])
+        writer.writeheader()
+        for index in range(20):
+            writer.writerow(
+                {
+                    "stratum": tool.HELD_OUT_STRATUM,
+                    "label": "real" if index < 18 else "none",
+                    "rule_id": "cursor.baseline.file.cursor",
+                    "source": "gitignore",
+                }
+            )
+    [score] = tool.score_sheet(sheet)
+    assert score["held_out"] is True
+    assert score["gate"] == "held-out"  # decides whether the spelling counts, not a rule's class
+
+
+def test_apply_leaves_rules_alone_for_held_back_strata(tool):
+    catalogue = {"version": "a", "rules": [_rule("cursor.baseline.file.cursor", "corroborating")]}
+    counted = _score("V1", ["cursor.baseline.file.cursor"], "gitignore", 0.5, "corroborating")
+    held = {
+        **_score(
+            tool.HELD_OUT_STRATUM, ["cursor.baseline.file.cursor"], "gitignore", 0.9, "held-out"
+        ),
+        "held_out": True,
+    }
+    updated, report = tool.apply_scores(catalogue, [counted, held], "b")
+    [rule] = updated["rules"]
+    assert rule["provenance"]["validation"]["by_source"]["gitignore"]["stratum"] == "V1"
+    assert any(tool.HELD_OUT_STRATUM in line for line in report)

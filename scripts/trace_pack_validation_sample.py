@@ -22,7 +22,12 @@ defects recorded in engineering/15-known-defects.md (L-1 to L-6):
   direction of disagreement), dropping ``gone`` items;
 * ``apply`` keys precision by (rule, evidence source) and refuses a rule scored
   twice for one source (L-1); pooled strata are written as ``pooled``, never as a
-  rule's own measured precision (L-2).
+  rule's own measured precision (L-2);
+* held-back evidence -- ``.gitignore`` matches only the parser finds, stored with
+  ``normalized_only`` and kept out of the headline (D-18) -- gets its own small
+  stratum (``gitignore-held-out``, 20 items). It never corroborates, is scored on
+  its own line, and ``apply`` leaves rules alone for it: its result decides whether
+  those spellings start counting, not a rule's confidence class.
 
 n = 60 per stratum is the smallest round size that can clear the 0.90 Wilson
 lower bound with one false positive (59/60 -> 0.911); 30/30 reaches only 0.886.
@@ -62,6 +67,8 @@ MIN_PER_LINE_CLASS = 5
 CAP_PER_REPO_PER_STACK = 2
 CAP_REPOS_PER_OWNER = 3
 STRONG_LOWER_BOUND = 0.90
+HELD_OUT_STRATUM = "gitignore-held-out"
+HELD_OUT_SIZE = 20
 LABELS = ("real", "other", "none", "unsure")
 _LEGACY_LABELS = {"tp": "real", "fp": "none", "404": "gone"}
 RATER_COLUMNS = [
@@ -205,7 +212,8 @@ def allocate(
         one_per_repo = [rng.choice(rows) for _repo, rows in sorted(by_repo.items())]
         sole = [row for row in one_per_repo if row["sole"]]
         corroborated = [row for row in one_per_repo if not row["sole"]]
-        total = (stratum_sizes or {}).get(stratum, N_SOLE + N_CORROBORATED)
+        default = HELD_OUT_SIZE if stratum == HELD_OUT_STRATUM else N_SOLE + N_CORROBORATED
+        total = (stratum_sizes or {}).get(stratum, default)
         sole_target = round(total * N_SOLE / (N_SOLE + N_CORROBORATED))
         n_sole = min(sole_target, len(sole))
         n_corr = min(total - n_sole, len(corroborated))
@@ -363,6 +371,10 @@ def score_sheet(path: Path) -> list[dict]:
                 name: _cell(sub) for name, sub in sorted(line_cells[stratum].items())
             }
         item["gate"] = "strong" if gate_low >= STRONG_LOWER_BOUND else "corroborating"
+        if stratum == HELD_OUT_STRATUM:
+            # Decides whether parser-only spellings start counting, not a rule's class.
+            item["held_out"] = True
+            item["gate"] = "held-out"
         item["rule_ids"] = sorted(rule_ids[stratum])
         item["source"] = ",".join(sorted(sources[stratum]))
         item["sheet"] = path.name
@@ -500,7 +512,14 @@ def apply_scores(catalogue: dict, scores: list[dict], version: str) -> tuple[dic
     updated = json.loads(json.dumps(catalogue))
     updated["version"] = version
     by_key: dict[tuple[str, str], dict] = {}
+    report: list[str] = []
     for item in scores:
+        if item.get("held_out"):
+            report.append(
+                f"{item['stratum']}: held-back evidence, not applied to rules "
+                f"(precision {item.get('precision')}, n {item.get('n')})"
+            )
+            continue
         source = item.get("source") or "any"
         if "," in source:
             raise ValueError(
@@ -518,7 +537,6 @@ def apply_scores(catalogue: dict, scores: list[dict], version: str) -> tuple[dic
     per_rule: dict[str, dict[str, dict]] = defaultdict(dict)
     for (rule_id, source), item in by_key.items():
         per_rule[rule_id][source] = item
-    report: list[str] = []
     for rule in updated["rules"]:
         entries = per_rule.get(rule["id"])
         if not entries:
@@ -659,7 +677,10 @@ def build_candidates(
         if headline_names is not None and row["family"] not in headline_names:
             continue  # "count narrowly": adjacent, watch and other non-agent families
         review = row.get("semantics") == "review_participation"
-        if named:
+        row["held_out"] = bool(row.get("held_out"))
+        if row["held_out"]:
+            row["stratum"] = HELD_OUT_STRATUM  # D-18: its own stratum, whatever the groups say
+        elif named:
             row["stratum"] = next(
                 (
                     name
@@ -675,7 +696,7 @@ def build_candidates(
         kept.append(row)
     keys: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in kept:
-        if not row["review"]:
+        if not row["review"] and not row["held_out"]:
             fallback = f"other:{row['rule_id']}:{row['source']}"
             keys[(row["repo"], row["family"])].add(row["stratum"] or fallback)
     candidates = []
@@ -683,7 +704,10 @@ def build_candidates(
         if row["stratum"] is None:
             continue
         counted = keys.get((row["repo"], row["family"]), set())
-        row["sole"] = counted == set() if row["review"] else counted == {row["stratum"]}
+        if row["review"] or row["held_out"]:
+            row["sole"] = counted == set()  # neither one counts, so neither corroborates
+        else:
+            row["sole"] = counted == {row["stratum"]}
         candidates.append(row)
     return candidates
 
@@ -691,7 +715,8 @@ def build_candidates(
 def draw_candidates(
     run_id: int, groups: dict | None
 ) -> tuple[list[dict], str]:  # pragma: no cover - needs a database
-    """Counted (and, for review strata, review) evidence of a run, with strata."""
+    """Counted evidence of a run, with strata; also review evidence (for review strata)
+    and held-back ``.gitignore`` evidence (for the held-back stratum)."""
     import sqlalchemy as sa
 
     from detect.gitignore import _classify
@@ -711,7 +736,8 @@ def draw_candidates(
                 " ON i.run_id = de.run_id AND i.repo_id = de.repo_id"
                 " WHERE de.run_id = :run AND de.family_name IS NOT NULL AND de.channel <> 'bot'"
                 " AND de.agent <> 'Generic' AND de.is_current"
-                " AND coalesce((de.metric_eligibility->>'current_presence')::boolean, false)"
+                " AND (coalesce((de.metric_eligibility->>'current_presence')::boolean, false)"
+                " OR coalesce((de.evidence->>'normalized_only')::boolean, false))"
             ),
             {"run": run_id},
         ).all()
@@ -742,6 +768,7 @@ def draw_candidates(
                 "semantics": semantics,
                 "run_id": run_id,
                 "pack_version": pack_version,
+                "held_out": bool(item.get("normalized_only")),
             }
         )
     return build_candidates(rows, groups, headline_names=None), scan_date
