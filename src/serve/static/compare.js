@@ -4867,6 +4867,86 @@ document.getElementById("compare-stacks-tbody")?.addEventListener("change", e =>
 });
 document.getElementById("compare-clear-all")?.addEventListener("click", clearAllStacks);
 
+// ── Detection run picker ────────────────────────────────────────────────────
+(function() {
+  const select = document.getElementById("compare-run-select");
+  const stackInput = document.getElementById("compare-run-stack");
+  const loadBtn = document.getElementById("compare-run-load");
+  const status = document.getElementById("compare-run-status");
+  if (!select || !loadBtn) return;
+
+  async function loadRuns() {
+    try {
+      const resp = await fetch("/compare/runs", { headers: { Accept: "application/json" } });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const runs = Array.isArray(data.runs) ? data.runs : [];
+      select.innerHTML = "";
+      if (!runs.length) {
+        const opt = document.createElement("option");
+        opt.value = ""; opt.textContent = "No finished detections yet";
+        select.appendChild(opt);
+        loadBtn.disabled = true;
+        return;
+      }
+      const placeholder = document.createElement("option");
+      placeholder.value = ""; placeholder.textContent = "Select a finished detection…";
+      select.appendChild(placeholder);
+      for (const r of runs) {
+        const opt = document.createElement("option");
+        opt.value = String(r.id);
+        const parts = [`#${r.number || r.id}`];
+        if (r.repos_with_signal != null) parts.push(`${r.repos_with_signal} signalled`);
+        if (r.agent_count != null) parts.push(`${r.agent_count} agents`);
+        if (r.finished_at) parts.push(r.finished_at);
+        opt.textContent = parts.join(" · ");
+        select.appendChild(opt);
+      }
+      loadBtn.disabled = true;
+    } catch (err) {
+      select.innerHTML = `<option value="">Failed to load (${err.message || err})</option>`;
+      loadBtn.disabled = true;
+    }
+  }
+
+  function syncEnabled() {
+    loadBtn.disabled = !(select.value && stackInput.value.trim());
+  }
+  select.addEventListener("change", syncEnabled);
+  stackInput.addEventListener("input", syncEnabled);
+
+  loadBtn.addEventListener("click", async () => {
+    const runId = select.value;
+    const stack = stackInput.value.trim();
+    if (!runId || !stack) return;
+    loadBtn.disabled = true;
+    status.textContent = "Fetching dataset…";
+    try {
+      const url = `/runs/${encodeURIComponent(runId)}/export?format=comparison&stack=${encodeURIComponent(stack)}`;
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const csvText = await resp.text();
+      const rows = await new Promise((res) => {
+        Papa.parse(csvText, { header: true, skipEmptyLines: true, complete: r => res(r.data) });
+      });
+      if (!rows || !rows.length) throw new Error("empty dataset");
+      const filename = `run-${runId}-${stack.replace(/[^a-zA-Z0-9._-]+/g, "-")}.csv`;
+      stacks.push({ filename, label: stack, rows, enriched: rows.map(enrichRow) });
+      refreshStackTable();
+      persistStacks();
+      status.textContent = `Loaded ${rows.length} rows as "${stack}".`;
+      stackInput.value = "";
+      select.value = "";
+    } catch (err) {
+      status.textContent = `Failed: ${err.message || err}`;
+    } finally {
+      syncEnabled();
+    }
+  });
+
+  loadRuns();
+})();
+
 hydrateStacks().then(ok => { if (ok) refreshStackTable(); });
 
 // ── Sidebar collapse/pin ─────────────────────────────────────────────────────

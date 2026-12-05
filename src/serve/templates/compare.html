@@ -15,6 +15,21 @@
       <input id="compare-file-input" type="file" accept=".csv" multiple hidden>
     </div>
 
+    <div id="compare-run-picker" class="compare-run-picker">
+      <div class="compare-run-picker-head">
+        <strong>Or import from a finished detection</strong>
+        <span class="muted compare-run-picker-hint">Loads the same integrated CSV that <code>Export for Compare stacks</code> produces — no download step.</span>
+      </div>
+      <div class="compare-run-picker-row">
+        <label for="compare-run-select" class="muted">Detection:</label>
+        <select id="compare-run-select" class="compare-run-select"><option value="">Loading…</option></select>
+        <label for="compare-run-stack" class="muted">Stack label:</label>
+        <input id="compare-run-stack" class="field-input compare-run-stack" type="text" placeholder="e.g. JS/TS" aria-label="Stack label for imported detection">
+        <button id="compare-run-load" class="button" type="button" disabled>Load detection</button>
+        <span id="compare-run-status" class="muted" aria-live="polite"></span>
+      </div>
+    </div>
+
     <div id="compare-stacks" class="compare-stacks" hidden>
       <table class="data-table" id="compare-stacks-table">
         <thead><tr><th>File</th><th>Stack label</th><th>Repos</th><th>Adopted</th><th>Rate</th><th></th></tr></thead>
@@ -417,7 +432,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf34"></script>
+<script src="/static/compare.js?v=perf35"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -904,6 +919,24 @@
   position: relative;
   height: 60px;
 }
+
+/* ── Run picker ───────────────────────────────────────────────────────────── */
+.compare-run-picker {
+  border: 1px solid var(--gc-border, #e2dbc6);
+  border-radius: var(--gc-radius, 6px);
+  padding: .8rem 1rem;
+  margin-bottom: 1.5rem;
+  background: var(--gc-surface, #fffdf8);
+}
+.compare-run-picker-head { margin-bottom: .55rem; font-size: .9rem; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+.compare-run-picker-hint { font-size: .78rem; }
+.compare-run-picker-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.compare-run-select {
+  padding: .3rem .5rem; font-size: .85rem; max-width: 420px;
+  border: 1px solid var(--gc-border, #e2dbc6); border-radius: 4px;
+  background: var(--gc-surface, #fffdf8); color: var(--gc-text, #1d3557);
+}
+.compare-run-stack { width: 150px; }
 
 /* ── Stack table ──────────────────────────────────────────────────────────── */
 .compare-stacks        { margin-bottom: 1.5rem; }
