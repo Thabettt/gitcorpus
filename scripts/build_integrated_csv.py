@@ -29,7 +29,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import ijson  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
 from serve.countries import country_name, income_group  # noqa: E402
@@ -203,6 +202,16 @@ def aggregate_evidence(detections_csv: Path):
     return family_counts, channel_sets, semantic_sets, evidence_totals, has_agents_md
 
 
+def history_cells(det: dict) -> tuple[object, str]:
+    """(coverage, complete) for the CSV; unknown stays blank, never 0 (R11)."""
+    coverage = det.get("history_coverage")
+    complete = det.get("history_complete")
+    return (
+        coverage if isinstance(coverage, (int, float)) and not isinstance(coverage, bool) else "",
+        "" if complete is None else ("true" if complete else "false"),
+    )
+
+
 def owner_login_from(full_name: str) -> str:
     return (full_name.split("/", 1)[0] if "/" in full_name else full_name).strip().lower()
 
@@ -277,6 +286,7 @@ def main() -> int:
     n = 0
     agentic = 0
     with_country = 0
+    import ijson  # not installed by default; needed only to stream bundle.json
     with open(out_path, "w", newline="", encoding="utf-8") as outfh, \
          open(bundle_path, "rb") as infh:
         writer = csv.DictWriter(outfh, fieldnames=COLUMNS)
@@ -394,8 +404,8 @@ def main() -> int:
                 "age_at_adoption_days":      age_at_adoption_days,
                 "days_since_push":           days_since_push,
                 "is_active_last_90d":        is_active_last_90d,
-                "history_coverage":          det.get("history_coverage") or 0,
-                "history_complete":          "true" if det.get("history_complete") else "false",
+                "history_coverage":          history_cells(det)[0],
+                "history_complete":          history_cells(det)[1],
                 "is_archived":               "true" if archived else "false",
                 "license_spdx":              license_spdx,
                 "ecosystem_type":              seed.get("ecosystem_type", ""),
