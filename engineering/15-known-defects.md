@@ -12,7 +12,7 @@ Severity: **A** = wrong data in a stored result · **B** = misleading label or c
 
 ### D-1 · `KeyError: 'path'` kills a whole repo's scan (A, new)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): both subscripts use `evidence.get("path")`; tests `test_detect_files_survives_multi_path_evidence` and `test_detect_files_local_survives_multi_path_evidence`. The 20 run-#166 repos still need a rescan or rebuild.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): both subscripts use `evidence.get("path")`; tests `test_detect_files_survives_multi_path_evidence` and `test_detect_files_local_survives_multi_path_evidence`. The 20 run-#166 repos still need a rescan or rebuild.
 
 - **Where**: `detect/channels.py:281-283` (`hit_paths = sorted({hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"})`), fed by `detect/structured.py:494-497`.
 - **Mechanism**: for a schema-v2 pack, `match_files` → `evaluate_file_rules` emits `{"source": "tree", "paths": [...]}` (plural) when a rule matches through more than one path — `relationship` rules (`same_stem`, `same_tree`) and multi-clause `allOf`. The subscript raises `KeyError`, which none of `detect_files`'s `except` clauses catch (`RequestFailed`, `PartialResultsError`, `ThrottledError`, `httpx.HTTPError`), so it escapes `_scan_repo`; `run_detection` turns it into `_failed_scan` — **every channel of that repo is lost**, not just `file`.
@@ -22,7 +22,7 @@ Severity: **A** = wrong data in a stored result · **B** = misleading label or c
 
 ### D-2 · Stale stored default branch is reported as "repo not found" (B, new)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): a tree 404 with a stored ref retries once at the live default branch, and later calls use that ref (`test_detect_files_retries_a_stale_stored_branch_at_the_live_default`).
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): a tree 404 with a stored ref retries once at the live default branch, and later calls use that ref (`test_detect_files_retries_a_stale_stored_branch_at_the_live_default`).
 
 - **Where**: `detect/orchestrator.py:168` passes `candidate["default_branch"]` (from the mutable `repos` mirror) as `ref`; `enrich/trees_first.fetch_tree` requests `GET /git/trees/{ref}?recursive=1`; `detect_files` maps *any* `RequestFailed(404)` to `status="unavailable", note="repo not found", failure_kind=NOT_FOUND` (`channels.py:399-405`).
 - **Evidence**: run #166, 20 repos whose only note is `file: repo not found` while `author`, `pr_metadata`, `issue` … are `ok` and `total_commits` is in the hundreds/thousands (e.g. `CellScript-Labs/CellScript` stored branch `0.31`, `apollohg/react-native-rich-text-editor` `v1`, `gold-silver-copper/grift` `pure`). The history channel walks `object(expression: "HEAD")` and never sees the problem; only the tree fetch uses the stored name. Because `NOT_FOUND` is identity-retryable, each of these repos was retried on all four pool identities before giving up.
@@ -35,7 +35,7 @@ Adjacent/watch families filed under `family_id = 'aider'` (429 repos, 381 misfil
 
 ### D-4 · `currently_configured` depends on hit order (C, documented 2026-11-29)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): each configuration hit is judged on its own currency (`test_legacy_configuration_after_current_activity_is_not_currently_configured`).
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): each configuration hit is judged on its own currency (`test_legacy_configuration_after_current_activity_is_not_currently_configured`).
 
 - **Where**: `detect/orchestrator.py:569-572` — `currently_configured` checks the family card's *running* `current_presence`, not the hit's own flags, so a configuration hit processed before the first current-presence hit does not set it.
 - **Evidence**: the 2026-11-29 trial found no affected repo before or after the `2026-12-01` corrections.
@@ -70,7 +70,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-11 · API crashes are "unavailable" but never "failed" (B, new)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): crashed scans get `failure_class="fatal"` (`test_crashed_scans_are_classed_as_fatal`).
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): crashed scans get `failure_class="fatal"` (`test_crashed_scans_are_classed_as_fatal`).
 
 `detect/orchestrator.py:999` calls `_failed_scan(candidate, exc)` without a `failure_class`, so the 20 crashed repos of run #166 have `failure_class = null`. The analysis `failed` total (`detection->>'failure_class' IS NOT NULL`, `serve/analysis.py::_totals`) therefore reports **0** for a run in which 20 scans raised; the repo CSV's `failure_class` column is blank for them. Git runs classify every failure (`dead`/`transient`/`local`/`fatal`). Fix: pass `failure_class="fatal"` (as `git_orchestrator._settle_scan` already does for its own crash path).
 
@@ -92,7 +92,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-16 · Adjacent and watch families count toward "with signal" (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): `Pack.headline_family_ids()` limits the headline to `active` and `legacy-only` families; the rest are listed in `other_current_families`.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): `Pack.headline_family_ids()` limits the headline to `active` and `legacy-only` families; the rest are listed in `other_current_families`.
 
 - **Where**: `detect/orchestrator.py:629`. `_lifecycle_projection` builds `current_families` from every family with current presence, and `_repo_document` uses that list as `agents`. Nothing filters by family category, so adjacent and watch families (Serena, SpecKit, Rulesync, Taskmaster, ChatGPT, …) count like coding agents.
 - **Evidence**: run #166 has **26 repos** "with signal" only through adjacent or watch families, and 385 carry at least one. This contradicts the stated rule "detect broadly, count narrowly" ([06 §6.9](06-trace-packs.md), [14 §14.5](14-decision-ledger.md)). X-1 records the same gap in the comparison CSV.
@@ -101,7 +101,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-17 · AI code review alone makes a repo an adopter (B, new 2026-12-05; definition decided 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): review evidence no longer makes a headline family; `review_only_families` per repo and `repos_review_only` / `repos_any_ai` in the summary.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): review evidence no longer makes a headline family; `review_only_families` per repo and `repos_review_only` / `repos_any_ai` in the summary.
 
 - **Where**: review-participation rules (agents' review accounts as PR reviewers or commenters, on `pr_metadata` and `issue`) are current-presence-eligible, so `current_families` and `repos_with_signal` include them. This is separate from the `bot` channel, which holds only CI and release bots (Dependabot 2,994 repos, github-actions 1,567, Renovate 285), all rejections.
 - **Evidence**: run #166 has **244 repos (1.4 pp)** whose only counted evidence is AI review: CodeRabbit 120, Codex review 95, Gemini Code Assist 23, Copilot 11, Jules 7, Sourcery 7.
@@ -110,7 +110,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-18 · `.gitignore` lines are matched as file paths, not parsed as gitignore (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): `detect/gitignore.py` parses the patterns in API and git mode and tags each hit with `line` and `gitignore_class` (`tests/unit/test_gitignore_lines.py`). Spellings the old path matcher missed (`/.cursor`, `.cursor`) are stored with `normalized_only` and held out of current presence, so the headline counts exactly what it counted before until labelling measures them. Which classes count is decided after labelling.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): `detect/gitignore.py` parses the patterns in API and git mode and tags each hit with `line` and `gitignore_class` (`tests/unit/test_gitignore_lines.py`). Spellings the old path matcher missed (`/.cursor`, `.cursor`) are stored with `normalized_only` and held out of current presence, so the headline counts exactly what it counted before until labelling measures them. Which classes count is decided after labelling.
 
 - **Where**: `detect/channels.py:265-279` passes each non-comment `.gitignore` line straight into `match_files` → `evaluate_file_rules`, as if it were a repository path.
 - **Evidence** (tested on pack `2026-11-15`):
@@ -128,7 +128,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-19 · Traces the repo didn't make count as the repo's adoption (B, new 2026-12-05; unmeasured)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): PR evidence carries `pr_cross_repository` and `pr_author_association`; the document counts `signal_commits_before_repo_created` (`null` when the signal commits carry no dates, never 0). Headline rules for both are not changed yet: the labelled sample's `origin` field decides.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): PR evidence carries `pr_cross_repository` and `pr_author_association`; the document counts `signal_commits_before_repo_created` (`null` when the signal commits carry no dates, never 0). Headline rules for both are not changed yet: the labelled sample's `origin` field decides.
 
 - **Where**: the PR query (`detect/channels.py`, [07 §7.6](07-api-detection.md)) requests neither `isCrossRepository` nor `authorAssociation`. Commit evidence isn't checked against the repo's creation date.
 - **Evidence**:
@@ -139,7 +139,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-20 · No scan-time snapshot ID for file evidence (C, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): in API mode file results carry `tree_sha` and `tree_ref` (kept for truncated trees too); in both modes history carries `head_oid`; the document stores them as `snapshot`. Git mode records no tree SHA yet.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): in API mode file results carry `tree_sha` and `tree_ref` (kept for truncated trees too); in both modes history carries `head_oid`; the document stores them as `snapshot`. Git mode records no tree SHA yet.
 
 - **Where**: `enrich/trees_first.fetch_tree` receives the tree response (which carries its `sha`), but `FilePresence` keeps only paths and `truncated`. `.gitignore` is read by branch name too.
 - **Effect**: file and `.gitignore` evidence can't be pinned to the exact tree the scan saw. Labelling and replication have to reconstruct it from history at the scan date, and a rewritten branch breaks that.
@@ -170,7 +170,7 @@ Never run: there is no `packs/validation/` folder. The defects below would bite 
 
 ### L-1 · `apply` keeps only the last stratum's precision for each rule (C, certain on first `apply`; new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted) (`tests/unit/test_labelling_sampler.py`).
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet) (`tests/unit/test_labelling_sampler.py`).
 
 - **Where**: `apply_scores`, `by_rule[rule_id] = item` (line 195), with strata scored in name order.
 - **Mechanism**: one rule can sit in several strata. `claude.project-tree` matches committed files (2,695 repos in run #166) **and** `.gitignore` lines (4,610). `draw` puts those in `Claude Code|file` and `Claude Code|file:gitignore`, so whichever stratum is scored last overwrites the other.
@@ -179,19 +179,19 @@ Never run: there is no `packs/validation/` folder. The defects below would bite 
 
 ### L-2 · A pooled stratum's precision is written as every member rule's own (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted).
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet).
 
 `apply_scores` gives each rule in a stratum's `rule_ids` that stratum's figure, including the pooled `other|<channel>` strata. A good rule pooled with a bad one inherits the bad figure. Fix: write pooled results as `pooled` validation, never as the rule's measured precision.
 
 ### L-3 · `unsure` silently leaves the denominator (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted).
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet).
 
 `score_sheet` counts only `TP` and `FP` (line 145), so marking a hard case `unsure` raises precision. Fix: report precision with `unsure` excluded *and* counted as false.
 
 ### L-4 · `draw` samples a population the headline doesn't count (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): named strata from a frozen `--groups` file, split single-source/corroborated; families filtered by *name* (correct even under the `2026-11-15` misfiling); review evidence enters only strata marked `review` and never corroborates; audit-only strata draw a small sample; the manifest carries `run_id` and `pack_version`.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): named strata from a frozen `--groups` file, split single-source/corroborated; families filtered by *name* (correct even under the `2026-11-15` misfiling); review evidence enters only strata marked `review` and never corroborates; audit-only strata draw a small sample; the manifest carries `run_id` and `pack_version`.
 
 - **Where**: the filter is `repository_presence` (lines 80–87).
 - **Evidence**: on run #166 the design yields 62 strata and 2,990 rows. Its top-10 families include `Generic` (6,728 repos, never scored, [07 §7.7](07-api-detection.md)) and Serena (adjacent).
@@ -199,7 +199,7 @@ Never run: there is no `packs/validation/` folder. The defects below would bite 
 
 ### L-5 · Rater links don't lead to the evidence (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): per-channel locations and blind, shuffled rater sheets.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): per-channel locations and blind, shuffled rater sheets.
 
 - **Where**: `github_url` sends file rows to `blob/HEAD/<path>`, which moves with the branch.
 - **Mechanism**: for `.gitignore` rows the "path" is the ignored entry (for example `.claude/`), so the link 404s or opens the wrong thing.
@@ -207,7 +207,7 @@ Never run: there is no `packs/validation/` folder. The defects below would bite 
 
 ### L-6 · No audit trail for raters (C, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` (uncommitted): beacon-pulse seeds; rater sheets with ID and time columns; `agree --manifest` reports agreement per group, a population-weighted overall, the per-stratum screen (at most one disagreement, no single-source flip) and the decoy trigger; `score` breaks `.gitignore` strata down by line type; `audit` draws the engineered human audit (50 vague, 25 headline, 10 clear-cut, 15 decoys; `--sizes V=20,D=5` for the pilot) with dated links.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): beacon-pulse seeds; rater sheets with ID and time columns; `agree --manifest` reports agreement per group, a population-weighted overall, the per-stratum screen (at most one disagreement, no single-source flip) and the decoy trigger; `score` breaks `.gitignore` strata down by line type; `audit` draws the engineered human audit (50 vague, 25 headline, 10 clear-cut, 15 decoys; `--sizes V=20,D=5` for the pilot) with dated links.
 
 Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative controls; one row per (repo, family) across all of a family's channels. Fix: a seed published after the protocol is frozen, rater and time columns, and an agreement report.
 
@@ -215,7 +215,7 @@ Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative contro
 
 ### X-1 · Comparison CSV columns that do not mean what their names say (B, new)
 
-**Status:** Partly fixed on branch `fix/measurement-and-labelling` (uncommitted): an unknown `history_complete` is now blank. The column renames are not done.
+**Status:** Partly fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): an unknown `history_complete` is now blank. The column renames are not done.
 
 `serve/runs.py::_integrated_row_cells`: `agents_found` / `agent_count` are filled from `document.agents` — for schema-v2 runs that is "families with **current** presence", not every family ever observed (the local variable is even named `ever_observed`); `created_at` is a second copy of `first_signal_at`; `oldest_scanned_commit_at` is always written blank although the document carries it; `history_complete` prints `false` when the value is unknown (`None`); `is_active_last_90d` and every `*_days_ago` column are relative to the moment of export, so two exports of the same run differ. Adjacent and watch families are included in `agents_found` / `agent_count` (the "count narrowly" rule is not applied). Fix: rename or fill from the right fields, emit blank for unknown, and add an `exported_at` column.
 
@@ -231,14 +231,21 @@ Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative contro
 
 ## Tests and CI
 
-### T-1 · Tests depended on the developer's GitHub tokens (C, new; fixed in the working tree, uncommitted)
+### T-1 · Tests depended on the developer's GitHub tokens (C; fixed in `4d5453b`, merged in PR #5)
 
 - **Where**: `serve/detect.py:1241-1255`. `POST /detections/from/{run_id}` calls `token_mode_error(settings.detect_token_mode, len(load_tokens()))` before the validations the tests target, and `lib/gh_client.load_tokens` reads `GITHUB_TOKENS` / `GITHUB_TOKEN` from the real environment. No test fixture clears or sets them.
 - **Evidence**: CI run 47179438213 (2026-12-03, `ef87a28`): eight `tests/contract/test_detect_routes.py` start tests (`test_start_detection_creates_run_and_submits_runner`, `…_records_fast_mode_and_shows_it`, `…_rejects_empty_source_run`, `…_rejects_unknown_agents`, `…_validates_agents_against_the_submitted_pack`, `test_options_error_page_keeps_the_submitted_pack_and_selection`, `test_start_rejects_a_channel_the_pack_cannot_feed`, `test_start_stores_the_whole_roster_as_an_unfiltered_scan`) get `400` on Linux and Windows, because CI has no token and single mode needs one. All eight pass on the development machine, which has four. The golden snapshot of `/partials/detections/{id}/estimate` had the same dependency: it renders the configured token count ("spread over 4 tokens"), so it was captured with the developer's four real tokens and could never match in CI.
 - **Fix (applied)**: an autouse fixture in `tests/contract/test_detect_routes.py` sets `GITHUB_TOKEN=test-token` and clears `GITHUB_TOKENS`; a new test, `test_start_single_token_detection_rejects_when_no_token_is_configured`, pins the 400 with no token; `tests/golden/conftest.py::golden_observations` pins four fake `GITHUB_TOKENS` while it renders, which reproduces the committed estimate snapshot exactly.
 
-### T-2 · CI has been red since 2026-11-09 (C, new; fix in the working tree, not yet confirmed by CI)
+### T-2 · CI was red from 2026-11-09 to 2026-12-03 (C; fixed in PR #5, green since 2026-12-04)
 
 - **Evidence**: `gh run list` shows 47 runs: the last green one is 2026-10-22, and all 16 since 2026-11-09 failed, on `main` and on branches. At `ef87a28` the failures are T-1's eight tests plus three that also fail locally: `test_compare_page_renders_the_upload_area_and_explains_the_csv` asserts `src="/static/compare.js"`, but the template now loads `compare.js?v=perf34`; `test_detect_export_forms_offer_csv_and_json` asserts copy (`<a href="/compare">Compare stacks</a> tab`) that `detect_detail.html` no longer contains; and `test_golden_endpoints_match_snapshots` reports drift in the detection-page snapshot. On top of the test failures, coverage is **91%**, below `fail_under = 93`, on both runners.
 - **Effect**: the gates described in [12](12-quality-gates.md) are wired but not currently passing. `design/methodology.md` F-14 ("CI has never run (never pushed)") is also stale: CI first ran on 2026-10-02.
-- **Fix (applied, uncommitted)**: T-1 fixed. The two stale assertions now check the current markup (`compare.js?v=` and the "Open in Compare stacks" button). The `compare` and `detections_run_id` snapshots were re-pinned after checking that their diffs are exactly the template changes from `4ff9612`/`f60d9a0`/`cec5084`; the OpenAPI pin is unchanged. Coverage was restored by testing code that had none: `orchestrator._lifecycle_projection` (the v2 family cards), the Compare stacks export (`runs._comparison_chunks` / `_integrated_row_cells`), `serve.detect._build_detection_token_pool`, the `hidden_ref` collector, `structured.declared_literal_paths` and the path/content predicates, the v2 PR-body rules, the v2 branch of `detect_files_local`, `_evidence_summary`, and the country-backfill route. Two dead functions were deleted (`analysis._agent_debut`, superseded by D4's robust debut, and `analysis._pearson`). Measured with no tokens and `GITCORPUS_REQUIRE_TEST_DB=1`: zero failures, and coverage of 92.88% on the last full run, projected to 93.16% with the final tests. Linux should come in about 0.15 points lower because `test_procguard.py` is Windows-only, leaving almost no margin over 93.00%.
+- **Fix (applied in `4d5453b`, `62d2f09`, `918a789`; merged in PR #5; CI run 47255311405 green on 2026-12-04)**: T-1 fixed. The two stale assertions now check the current markup (`compare.js?v=` and the "Open in Compare stacks" button). The `compare` and `detections_run_id` snapshots were re-pinned after checking that their diffs are exactly the template changes from `4ff9612`/`f60d9a0`/`cec5084`; the OpenAPI pin is unchanged. Coverage was restored by testing code that had none: `orchestrator._lifecycle_projection` (the v2 family cards), the Compare stacks export (`runs._comparison_chunks` / `_integrated_row_cells`), `serve.detect._build_detection_token_pool`, the `hidden_ref` collector, `structured.declared_literal_paths` and the path/content predicates, the v2 PR-body rules, the v2 branch of `detect_files_local`, `_evidence_summary`, and the country-backfill route. Two dead functions were deleted (`analysis._agent_debut`, superseded by D4's robust debut, and `analysis._pearson`). Measured with no tokens and `GITCORPUS_REQUIRE_TEST_DB=1`: zero failures, and coverage of 92.88% on the last full run, projected to 93.16% with the final tests. Linux should come in about 0.15 points lower because `test_procguard.py` is Windows-only, leaving almost no margin over 93.00%.
+
+
+### T-3 · A pool test waited ~17 minutes on token pacing (C, new 2026-12-05)
+
+- **Where**: `tests/unit/test_detect_orchestrator.py`, the `_GRAPHQL_HEADERS` / `_RATE_LIMIT` fixtures and the `/user` handler of `_pool_account_deps`, which sent a rate-limit reset of `4102444800` (2100-01-01).
+- **Effect**: `DetectionTokenPool._resource_interval` spreads the remaining budget over the time to reset; with a reset ~73 years away the rate hits its floor (0.001/s), so each identity is paced ~1,000 s between dispatches. `test_pool_marks_a_repo_unavailable_only_after_every_account_misses` needs five leases on four identities, so its fifth lease waited ~1,000 s. The test passed, but slowly (most of the ~25-minute suite and of CI's 24 min), and looked like a hang under a watcher. Production is unaffected: GitHub's reset is always within the hour.
+- **Status:** Fixed on branch `fix/measurement-and-labelling` (PR #6): the fixtures send a reset one hour ahead, as GitHub does; the test takes ~1 s. `tests/unit/test_detect_token_pool.py` still uses the far-future reset in tests that need only one lease per identity.
