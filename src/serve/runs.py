@@ -839,7 +839,8 @@ def _integrated_row_cells(row, stack_label: str, now: datetime) -> list:
         _csv_cell(days_since_push),
         _csv_cell(is_active_last_90d),
         _csv_cell(history_coverage if history_coverage is not None else ""),
-        _csv_cell("true" if history_complete else "false"),
+        # Unknown completeness stays blank, never "false" (known defect X-1).
+        _csv_cell("" if history_complete is None else ("true" if history_complete else "false")),
         _csv_cell("true" if archived else "false"),
         _csv_cell(license_spdx or ""),
     ]
