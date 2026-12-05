@@ -25,6 +25,7 @@ from detect.attribution import (
     propagate_pr_commits,
 )
 from detect.content_attribution import CONTENT_CHANNEL, classify_agents_md
+from detect.gitignore import gitignore_evidence
 from detect.packs import Pack
 from detect.structured import content_candidates, declared_literal_paths, evaluate_file_rules
 from discover.pipeline import Deps
@@ -127,9 +128,9 @@ def _raw_text(
     return response.text, None, None
 
 
-def _gitignore_paths(
+def _gitignore_text(
     deps: Deps, full_name: str, *, ref: str | None = None, on_response: OnResponse
-) -> tuple[tuple[str, ...], str | None, FailureKind | None]:
+) -> tuple[str, str | None, FailureKind | None]:
     text, error, failure_kind = _raw_text(
         deps,
         f"{API_BASE}/repos/{full_name}/contents/.gitignore",
@@ -137,13 +138,8 @@ def _gitignore_paths(
         on_response=on_response,
     )
     if text is None:
-        return (), error, failure_kind
-    lines = tuple(
-        line.strip()
-        for line in text.splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    )
-    return lines, None, None
+        return "", error, failure_kind
+    return text, None, None
 
 
 def _literal_candidates(pack: Pack) -> tuple[str, ...]:
@@ -225,16 +221,33 @@ def detect_files(
     workflow or compose file); targeted single-file content rules still run.
     """
     try:
-        presence = fetch_tree(
-            deps.client,
-            full_name,
-            ref=ref,
-            limiter=deps.limiter,
-            token_id=deps.token_fp,
-            on_response=on_response,
-        )
-        status = "ok"
         notes: list[str] = []
+        try:
+            presence = fetch_tree(
+                deps.client,
+                full_name,
+                ref=ref,
+                limiter=deps.limiter,
+                token_id=deps.token_fp,
+                on_response=on_response,
+            )
+        except RequestFailed as exc:
+            # A stored default branch can be stale (renamed since the corpus was
+            # frozen); retry once at the live default before calling the repo gone
+            # (known defect D-2).
+            if exc.status != 404 or ref is None:
+                raise
+            presence = fetch_tree(
+                deps.client,
+                full_name,
+                ref=None,
+                limiter=deps.limiter,
+                token_id=deps.token_fp,
+                on_response=on_response,
+            )
+            notes.append(f"stored branch {ref!r} not found; read the live default branch")
+        ref = presence.ref or ref
+        status = "ok"
         failure_kind: FailureKind | None = None
         probed_path_set: set[str] = set()
         hits = list(match_files(pack, presence, agents))
@@ -261,25 +274,41 @@ def detect_files(
                     paths=frozenset(set(presence.paths) | set(probed_paths)),
                     truncated=True,
                     source="tree",
+                    tree_sha=presence.tree_sha,
+                    ref=presence.ref,
                 )
-        ignored, ignore_error, ignore_failure = _gitignore_paths(
+        ignore_text, ignore_error, ignore_failure = _gitignore_text(
             deps, full_name, ref=ref, on_response=on_response
         )
         if ignore_error is not None:
             status = "partial"
             notes.append(f"gitignore: {ignore_error}")
             failure_kind = _merge_failure_kind(failure_kind, ignore_failure)
-        elif ignored:
-            ignored_presence = FilePresence(
-                repo_full_name=full_name,
-                paths=frozenset(ignored),
-                truncated=False,
-                source="gitignore",
+        elif ignore_text:
+            # Known defect D-18: parsed as patterns, nothing the old matcher counted lost.
+            hits.extend(
+                gitignore_evidence(
+                    ignore_text,
+                    lambda paths: match_files(
+                        pack,
+                        FilePresence(
+                            repo_full_name=full_name,
+                            paths=paths,
+                            truncated=False,
+                            source="gitignore",
+                        ),
+                        agents,
+                    ),
+                )
             )
-            hits.extend(match_files(pack, ignored_presence, agents))
         hits = dedupe_hits(hits)
+        # Multi-path rules carry "paths", not "path" (known defect D-1).
         hit_paths = sorted(
-            {hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"}
+            {
+                str(hit.evidence["path"])
+                for hit in hits
+                if hit.evidence.get("source") == "tree" and hit.evidence.get("path")
+            }
         )[:_CONTENT_PROBE_LIMIT]
         generic_paths = sorted(
             path for path in presence.paths if path.rsplit("/", 1)[-1] in pack.generic_weights
@@ -389,6 +418,8 @@ def detect_files(
             status=status,
             note="; ".join(notes) or None,
             stats={
+                "tree_sha": presence.tree_sha,
+                "tree_ref": presence.ref,
                 "content_candidates": len(structured_paths),
                 "content_scan": "fast" if fast else "full",
                 "content_candidate_cap_reached": candidate_capped,
@@ -801,7 +832,10 @@ def detect_history(
     commit_oids = {oid for oid, _message, _observed_at in messages} - bot_oids
     ai_oids &= commit_oids
     human_oids = commit_oids - ai_oids
+    head = nodes[0] if nodes and isinstance(nodes[0], dict) else {}
     stats: dict[str, object] = {
+        # history(first: N) starts at HEAD, so the first node is the commit walked from.
+        "head_oid": str(head.get("oid")) if head.get("oid") else None,
         "commits": len(commit_oids),
         "window_commits": len(nodes),
         "total_commits": total_commits,
@@ -869,6 +903,8 @@ query(
         headRefName
         bodyText
         author { login }
+        isCrossRepository
+        authorAssociation
         labels(first: 20) { nodes { name } }
         comments(first: 50) { nodes { author { login } bodyText @include(if: $commentBodies) } }
         reviews(first: 50) @include(if: $reviews) {
@@ -898,6 +934,8 @@ query($owner: String!, $name: String!, $limit: Int!) {
         headRefName
         bodyText
         author { login }
+        isCrossRepository
+        authorAssociation
         labels(first: 20) { nodes { name } }
       }
     }
@@ -947,6 +985,8 @@ def _prs_from_payload(payload: dict) -> tuple[list[dict], str, str | None]:
                 "headRefName": node.get("headRefName"),
                 "body": node.get("bodyText"),
                 "author": _login(author),
+                "cross_repository": node.get("isCrossRepository"),
+                "author_association": node.get("authorAssociation"),
                 "labels": [
                     str(label.get("name"))
                     for label in (node.get("labels") or {}).get("nodes") or []

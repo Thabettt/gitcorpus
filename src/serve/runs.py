@@ -100,6 +100,10 @@ INTEGRATED_CSV_HEADER = [
     "history_complete",
     "is_archived",
     "license_spdx",
+    # Two-bound headline (decision ledger 14.9): the lower bound, and the lines kept apart.
+    "use_evidence_present",
+    "review_only",
+    "other_agents",
 ]
 
 _AGENTIC_LEVELS = {"experimental", "limited", "consistent", "pervasive"}
@@ -839,10 +843,30 @@ def _integrated_row_cells(row, stack_label: str, now: datetime) -> list:
         _csv_cell(days_since_push),
         _csv_cell(is_active_last_90d),
         _csv_cell(history_coverage if history_coverage is not None else ""),
-        _csv_cell("true" if history_complete else "false"),
+        # Unknown completeness stays blank, never "false" (known defect X-1).
+        _csv_cell("" if history_complete is None else ("true" if history_complete else "false")),
         _csv_cell("true" if archived else "false"),
         _csv_cell(license_spdx or ""),
+        *(_csv_cell(cell) for cell in headline_cells(document)),
     ]
+
+
+def headline_cells(document: dict) -> tuple[str, str, str]:
+    """``use_evidence_present``, ``review_only`` and ``other_agents`` for one repo.
+
+    The lower bound of the two-bound headline (decision ledger 14.9) and the two
+    lines kept apart from it. Each cell is blank when the document predates its
+    field, so an old run never reads as "false" or "none".
+    """
+    agents = set(document.get("agents") or ()) - {"Generic"}
+    use = document.get("use_evidence_families")
+    review = document.get("review_only_families")
+    other = document.get("other_current_families")
+    return (
+        "" if use is None else ("true" if agents and use else "false"),
+        "" if review is None else ("true" if not agents and review else "false"),
+        "" if other is None else "|".join(str(name) for name in other),
+    )
 
 
 def export_bundle(

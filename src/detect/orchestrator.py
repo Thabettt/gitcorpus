@@ -43,6 +43,8 @@ CHANNELS = DETECTION_CHANNELS
 _HISTORY_KEYS = ("author", "commit_trailer", "bot")
 _PR_KEYS = ("branch", "label", "pr_metadata")
 _BOT_CHANNEL = "bot"
+# Evidence semantics that show an agent was used, not only set up (decision ledger 14.9).
+_USE_SEMANTICS = frozenset({"activity", "authorship", "generated_code"})
 _FAILURE_NOTE_LIMIT = 300
 _CANCEL_POLL_SECONDS = 0.25
 
@@ -100,6 +102,8 @@ class _RepoScan:
     country_iso: str | None = None
     geo_confidence: str | None = None
     virtuals: Mapping[str, object] = field(default_factory=dict)
+    # Coding-agent family ids from the pack (None: no category filter, schema v1).
+    headline_families: frozenset[str] | None = None
 
 
 def _audit_hook(
@@ -209,6 +213,7 @@ def _scan_repo(
             country_iso=candidate["country_iso"],
             geo_confidence=candidate["geo_confidence"],
             virtuals=virtuals,
+            headline_families=pack.headline_family_ids(),
         )
     if "file" in channels:
         results["file"] = detect_files(
@@ -290,6 +295,7 @@ def _scan_repo(
         country_iso=candidate["country_iso"],
         geo_confidence=candidate["geo_confidence"],
         virtuals=candidate["virtuals"] or {},
+        headline_families=pack.headline_family_ids(),
     )
 
 
@@ -443,6 +449,25 @@ def _first_signal_at(scan: _RepoScan) -> str | None:
     return min(dates, key=_instant) if dates else None
 
 
+def _signal_commits_before_creation(scan: _RepoScan) -> int | None:
+    """Matched commits dated before the repo was created (imported history, D-19)."""
+    created = scan.repo_created_at
+    if not isinstance(created, datetime):
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    committed = _object_mapping(scan.history_stats.get("committed_at"))
+    oids = {
+        str(hit.evidence["commit"])
+        for hit in scan.hits
+        if hit.channel != _BOT_CHANNEL and hit.is_positive and hit.evidence.get("commit")
+    }
+    dated = [oid for oid in oids if committed.get(oid)]
+    if oids and not dated:
+        return None  # signal commits exist but carry no dates: unknown, never 0
+    return sum(1 for oid in dated if _instant(str(committed[oid])) < created)
+
+
 def _oldest_scanned_commit_at(scan: _RepoScan) -> str | None:
     committed = _object_mapping(scan.history_stats.get("committed_at"))
     dates = [str(value) for value in committed.values() if value]
@@ -514,7 +539,17 @@ def _agent_projection(scan: _RepoScan) -> tuple[list[str], list[dict], list[str]
     return content_agents, details, _generic_markers(scan.hits)
 
 
-def _lifecycle_projection(scan: _RepoScan) -> dict[str, object]:
+def _lifecycle_projection(
+    scan: _RepoScan, headline_families: frozenset[str] | None = None
+) -> dict[str, object]:
+    """Per-family cards plus the headline family list.
+
+    The headline counts coding-agent adoption (decision ledger 14.9): a family is
+    a headline family when it has current presence through evidence other than
+    review participation, and -- when ``headline_families`` is given -- its
+    family id belongs to a coding-agent category. Review-only families and
+    non-agent categories stay visible in their own lists.
+    """
     rich = [hit for hit in scan.hits if hit.rule_id is not None]
     if not rich:
         return {}
@@ -545,6 +580,8 @@ def _lifecycle_projection(scan: _RepoScan) -> dict[str, object]:
                 "notes": set(),
                 "ever_observed": False,
                 "current_presence": False,
+                "coding_presence": False,
+                "use_presence": False,
                 "currently_configured": False,
                 "current_activity": False,
                 "historical_activity": False,
@@ -561,14 +598,23 @@ def _lifecycle_projection(scan: _RepoScan) -> dict[str, object]:
             or hit.metric_eligibility.get("repository_presence")
             or hit.is_historical
         )
-        group["current_presence"] = bool(
-            group["current_presence"]
-            or (hit.is_current and hit.metric_eligibility.get("current_presence"))
-        )
+        hit_present = bool(hit.is_current and hit.metric_eligibility.get("current_presence"))
+        group["current_presence"] = bool(group["current_presence"] or hit_present)
         semantics = hit.evidence_semantics or "activity"
+        group["coding_presence"] = bool(
+            group["coding_presence"] or (hit_present and semantics != "review_participation")
+        )
+        # The headline's lower bound counts evidence of use only: commits, PRs,
+        # branches and the like, not configuration, orchestration or review
+        # (decision ledger 14.9).
+        group["use_presence"] = bool(
+            group["use_presence"] or (hit_present and semantics in _USE_SEMANTICS)
+        )
+        # Judge each configuration hit on its own currency (known defect D-4): a
+        # legacy file must not become "currently configured" because some other
+        # hit of the family happened to be current.
         group["currently_configured"] = bool(
-            group["currently_configured"]
-            or (semantics == "configuration" and group["current_presence"])
+            group["currently_configured"] or (semantics == "configuration" and hit_present)
         )
         group["current_activity"] = bool(
             group["current_activity"]
@@ -626,12 +672,36 @@ def _lifecycle_projection(scan: _RepoScan) -> dict[str, object]:
                 "authored_commits": len(group["authored_commits"]),
             }
         )
+
+    def counted(group: Mapping[str, object]) -> bool:
+        return headline_families is None or str(group["family_id"]) in headline_families
+
     current_names = sorted(
-        str(group["family_name"]) for group in families if group["current_presence"]
+        str(group["family_name"])
+        for group in families
+        if group["coding_presence"] and counted(group)
+    )
+    use_names = sorted(
+        str(group["family_name"])
+        for group in families
+        if group["coding_presence"] and group["use_presence"] and counted(group)
+    )
+    review_only = sorted(
+        str(group["family_name"])
+        for group in families
+        if group["current_presence"] and not group["coding_presence"] and counted(group)
+    )
+    other_current = sorted(
+        str(group["family_name"])
+        for group in families
+        if group["current_presence"] and not counted(group)
     )
     return {
         "families": families,
         "current_families": current_names,
+        "use_evidence_families": use_names,
+        "review_only_families": review_only,
+        "other_current_families": other_current,
         "ever_observed": sorted(
             str(group["family_name"]) for group in families if group["ever_observed"]
         ),
@@ -664,9 +734,11 @@ def _lifecycle_projection(scan: _RepoScan) -> dict[str, object]:
     }
 
 
-def _repo_document(scan: _RepoScan) -> dict:
+def _repo_document(scan: _RepoScan, headline_families: frozenset[str] | None = None) -> dict:
     agents, content_attribution, generic_markers = _agent_projection(scan)
-    lifecycle = _lifecycle_projection(scan)
+    if headline_families is None:
+        headline_families = scan.headline_families
+    lifecycle = _lifecycle_projection(scan, headline_families)
     if lifecycle:
         agents = list(lifecycle["current_families"])
     ai, human = _ratio_sets(scan)
@@ -705,6 +777,7 @@ def _repo_document(scan: _RepoScan) -> dict:
         "channels": {key: result.status for key, result in scan.results.items()},
         "unavailable": any(result.status == "unavailable" for result in scan.results.values()),
         "first_signal_at": _first_signal_at(scan),
+        "signal_commits_before_repo_created": _signal_commits_before_creation(scan),
         "oldest_scanned_commit_at": _oldest_scanned_commit_at(scan),
         "total_commits": total_commits,
         "history_window_commits": window_commits,
@@ -714,6 +787,20 @@ def _repo_document(scan: _RepoScan) -> dict:
         "commit_ratio": round(ratio, 4) if ratio is not None else None,
         "adoption_level": adoption_level(ratio),
         "notes": notes,
+        # What the scan read, so file evidence can be pinned later (known defect D-20).
+        "snapshot": {
+            "tree_sha": (
+                (scan.results["file"].stats or {}).get("tree_sha")
+                if "file" in scan.results
+                else None
+            ),
+            "tree_ref": (
+                (scan.results["file"].stats or {}).get("tree_ref")
+                if "file" in scan.results
+                else None
+            ),
+            "head_oid": scan.history_stats.get("head_oid"),
+        },
     }
     if lifecycle:
         document["lifecycle"] = lifecycle["families"]
@@ -724,6 +811,9 @@ def _repo_document(scan: _RepoScan) -> dict:
             "historical_activity",
             "authored_commits",
             "review_participation",
+            "use_evidence_families",
+            "review_only_families",
+            "other_current_families",
             "orchestration_only",
             "legacy_markers",
             "recovery_checkpoint",
@@ -745,6 +835,14 @@ class _SummaryContribution:
     human_count: int
     first_signal_at: str | None
     lifecycle_counts: Mapping[str, int] = field(default_factory=dict)
+    # No coding-agent family, but an AI review agent with current presence.
+    review_only: bool = False
+    # A headline repo with evidence of use (the lower bound); None for documents
+    # written before the field existed, so old checkpoints stay readable.
+    use_evidence: bool | None = None
+    # No coding-agent family and no review agent, but an adjacent, watch or other
+    # non-agent family with current presence (Serena, SpecKit, ...).
+    other_only: bool = False
 
 
 def _facets(hits: list[Hit]) -> list[tuple[str, str]]:
@@ -772,6 +870,8 @@ def _scan_contribution(scan: _RepoScan) -> _SummaryContribution:
             continue
         if hit.rule_id and not hit.metric_eligibility.get("current_presence"):
             continue
+        if hit.evidence_semantics == "review_participation":
+            continue  # review is reported on its own line, not as headline hits
         agent_counts[hit.agent] = agent_counts.get(hit.agent, 0) + 1
         channel_counts[hit.channel] = channel_counts.get(hit.channel, 0) + 1
     partials: dict[str, str] = {}
@@ -796,9 +896,11 @@ def _scan_contribution(scan: _RepoScan) -> _SummaryContribution:
         )
         if value is not None
     }
+    has_signal = bool(set(document["agents"]) - {GENERIC_AGENT})
+    review_only = bool(not has_signal and document.get("review_only_families"))
     return _SummaryContribution(
         unavailable=bool(document["unavailable"]),
-        has_signal=bool(set(document["agents"]) - {GENERIC_AGENT}),
+        has_signal=has_signal,
         agent_counts=agent_counts,
         channel_counts=channel_counts,
         partials=partials,
@@ -806,6 +908,15 @@ def _scan_contribution(scan: _RepoScan) -> _SummaryContribution:
         human_count=len(human),
         first_signal_at=document["first_signal_at"],
         lifecycle_counts=lifecycle_counts,
+        review_only=review_only,
+        use_evidence=(
+            None
+            if "use_evidence_families" not in document
+            else bool(document["use_evidence_families"])
+        ),
+        other_only=bool(
+            not has_signal and not review_only and document.get("other_current_families")
+        ),
     )
 
 
@@ -817,6 +928,12 @@ def _fold_summary(
     partials: dict[str, str] = {}
     firsts: list[str] = []
     repos_with_signal = 0
+    repos_review_only = 0
+    repos_use_evidence = 0
+    repos_no_use_evidence = 0
+    repos_use_unknown = 0
+    repos_other_only = 0
+    lower_bound_known = False
     unavailable = 0
     ai_total = 0
     human_total = 0
@@ -824,8 +941,20 @@ def _fold_summary(
     for contribution in contributions:
         if contribution.unavailable:
             unavailable += 1
+        if contribution.use_evidence is not None:
+            lower_bound_known = True
         if contribution.has_signal:
             repos_with_signal += 1
+            if contribution.use_evidence is None:
+                repos_use_unknown += 1
+            elif contribution.use_evidence:
+                repos_use_evidence += 1
+            else:
+                repos_no_use_evidence += 1
+        elif contribution.review_only:
+            repos_review_only += 1
+        elif contribution.other_only:
+            repos_other_only += 1
         for agent, count in contribution.agent_counts.items():
             agent_counts[agent] = agent_counts.get(agent, 0) + count
         for channel, count in contribution.channel_counts.items():
@@ -841,7 +970,13 @@ def _fold_summary(
     ratio = ai_total / (ai_total + human_total) if (ai_total + human_total) else None
     summary = {
         "repos_scanned": scanned,
+        # The headline: repos with a coding-agent family (decision ledger 14.9).
         "repos_with_signal": repos_with_signal,
+        # Reported beside it: AI code review only, and the broad union of both.
+        "repos_review_only": repos_review_only,
+        "repos_any_ai": repos_with_signal + repos_review_only,
+        # Adjacent, watch and other non-agent families only: kept visible, never counted.
+        "repos_other_only": repos_other_only,
         "repos_unavailable": unavailable,
         "agents": dict(sorted(agent_counts.items())),
         "channels": dict(sorted(channel_counts.items())),
@@ -853,6 +988,15 @@ def _fold_summary(
         "first_signal_at": min(firsts, key=_instant) if firsts else None,
         "partial_channels": partials,
     }
+    if lower_bound_known:
+        # The headline as two bounds (decision ledger 14.9): repos_with_signal is
+        # the upper bound (configured now or used), this is the lower (evidence of use).
+        summary["repos_with_use_evidence"] = repos_use_evidence
+        summary["repos_without_use_evidence"] = repos_no_use_evidence
+        if repos_use_unknown:
+            # Signal repos folded from documents written before the field existed (a
+            # resumed run): neither "with" nor "without", so the bounds stay honest.
+            summary["repos_use_evidence_unknown"] = repos_use_unknown
     if lifecycle_counts:
         summary["lifecycle"] = dict(sorted(lifecycle_counts.items()))
     if spec.scan_mode == SCAN_MODE_FAST:
@@ -996,7 +1140,7 @@ def run_detection(
                 except TokenPoolExhausted:
                     raise
                 except Exception as exc:
-                    scan = _failed_scan(candidate, exc)
+                    scan = _failed_scan(candidate, exc, failure_class="fatal")
                     synthetic = scan
                 scans.append(scan)
                 if synthetic is not None:

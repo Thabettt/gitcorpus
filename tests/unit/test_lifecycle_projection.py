@@ -188,3 +188,135 @@ def test_missing_family_metadata_falls_back_to_unknown_and_agent_name():
     # Missing semantics default to activity.
     unknown = _lifecycle_projection(_scan(_hit(evidence_semantics=None)))
     assert unknown["families"][0]["semantics"] == ["activity"]
+
+
+# --- Narrow headline (decision ledger 14.9; known defects D-16, D-17) -------------
+
+
+def _review(**overrides) -> Hit:
+    fields = {
+        "agent": "CodeRabbit",
+        "channel": "pr_metadata",
+        "evidence": {"pr": 7},
+        "family_id": "coderabbit",
+        "family_name": "CodeRabbit",
+        "observed_as": "CodeRabbit",
+        "rule_id": "coderabbit.review-app.pr-reviewer",
+        "evidence_semantics": "review_participation",
+        "metric_eligibility": {"repository_presence": True, "current_presence": True},
+    }
+    fields.update(overrides)
+    return _hit(**fields)
+
+
+def test_review_only_family_is_not_a_headline_family():
+    projection = _lifecycle_projection(_scan(_review()))
+    assert projection["current_families"] == []
+    assert projection["review_only_families"] == ["CodeRabbit"]
+    assert projection["review_participation"] == ["CodeRabbit"]
+
+
+def test_review_does_not_hide_a_family_that_also_writes_code():
+    commit = _hit(
+        agent="Codex",
+        channel="commit_trailer",
+        evidence={"commit": "c1"},
+        family_id="codex",
+        family_name="Codex",
+        rule_id="codex.trailer",
+        evidence_semantics="authorship",
+        metric_eligibility={"current_presence": True, "authorship": True},
+    )
+    review = _review(agent="Codex", family_id="codex", family_name="Codex", rule_id="codex.review")
+    projection = _lifecycle_projection(_scan(review, commit))
+    assert projection["current_families"] == ["Codex"]
+    assert projection["review_only_families"] == []
+
+
+def test_non_coding_agent_categories_stay_out_of_the_headline():
+    serena = _hit(agent="Serena", family_id="serena", family_name="Serena", rule_id="serena.dir")
+    claude = _hit()
+    projection = _lifecycle_projection(
+        _scan(serena, claude), headline_families=frozenset({"claude"})
+    )
+    assert projection["current_families"] == ["Claude"]
+    assert projection["other_current_families"] == ["Serena"]
+
+
+def test_legacy_configuration_after_current_activity_is_not_currently_configured():
+    activity = _hit(
+        channel="branch",
+        evidence={"branch": "claude/x"},
+        rule_id="claude.branch",
+        evidence_semantics="activity",
+        metric_eligibility={"current_presence": True, "activity": True},
+    )
+    legacy_file = _hit(
+        rule_id="claude.legacy-file",
+        is_current=False,
+        is_historical=True,
+        metric_eligibility={"repository_presence": True},
+    )
+    projection = _lifecycle_projection(_scan(activity, legacy_file))
+    assert projection["current_families"] == ["Claude"]
+    assert projection["currently_configured"] == []
+
+
+# --- Two-bound headline: evidence of use (decision ledger 14.9) -----------------
+
+
+def _commit(**overrides) -> Hit:
+    fields = {
+        "channel": "commit_trailer",
+        "evidence": {"commit": "c1"},
+        "rule_id": "claude.co-author",
+        "evidence_semantics": "authorship",
+        "metric_eligibility": {"current_presence": True, "authorship": True},
+    }
+    fields.update(overrides)
+    return _hit(**fields)
+
+
+def test_configuration_alone_counts_in_the_headline_but_not_as_use():
+    projection = _lifecycle_projection(_scan(_hit()))
+    assert projection["current_families"] == ["Claude"]
+    assert projection["use_evidence_families"] == []
+    assert projection["families"][0]["use_presence"] is False
+
+
+def test_authorship_activity_and_generated_code_are_evidence_of_use():
+    for semantics in ("authorship", "activity", "generated_code"):
+        projection = _lifecycle_projection(_scan(_hit(), _commit(evidence_semantics=semantics)))
+        assert projection["use_evidence_families"] == ["Claude"], semantics
+        assert projection["families"][0]["use_presence"] is True
+
+
+def test_review_is_not_evidence_of_use():
+    codex_file = _hit(agent="Codex", family_id="codex", family_name="Codex", rule_id="codex.agents")
+    review = _review(agent="Codex", family_id="codex", family_name="Codex", rule_id="codex.review")
+    projection = _lifecycle_projection(_scan(codex_file, review))
+    assert projection["current_families"] == ["Codex"]
+    assert projection["use_evidence_families"] == []
+
+
+def test_orchestration_is_not_evidence_of_use():
+    orca = _hit(evidence_semantics="orchestration", rule_id="claude.orchestrator")
+    projection = _lifecycle_projection(_scan(orca))
+    assert projection["current_families"] == ["Claude"]
+    assert projection["use_evidence_families"] == []
+
+
+def test_legacy_rule_authorship_is_not_current_use():
+    legacy = _commit(is_current=False, is_historical=True, metric_eligibility={"authorship": True})
+    projection = _lifecycle_projection(_scan(_hit(), legacy))
+    assert projection["current_families"] == ["Claude"]
+    assert projection["use_evidence_families"] == []
+
+
+def test_use_by_a_non_coding_agent_family_stays_out_of_the_lower_bound():
+    serena = _commit(agent="Serena", family_id="serena", family_name="Serena", rule_id="serena.x")
+    projection = _lifecycle_projection(
+        _scan(serena, _hit()), headline_families=frozenset({"claude"})
+    )
+    assert projection["current_families"] == ["Claude"]
+    assert projection["use_evidence_families"] == []

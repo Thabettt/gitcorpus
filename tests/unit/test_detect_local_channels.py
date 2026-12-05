@@ -993,3 +993,66 @@ def test_detect_files_local_evaluates_schema_v2_structured_rules():
     diagnostics = {(d["path"], d["kind"]) for d in result.stats["content_diagnostics"]}
     assert (".github/workflows/review.yml", "fetch_failure") in diagnostics
     assert ("docker-compose.yml", "parse_failure") in diagnostics
+
+
+def test_detect_files_local_survives_multi_path_evidence():
+    # Known defect D-1, git twin: relationship rules emit {"paths": [...]}.
+    import hashlib
+    from pathlib import Path
+
+    from detect.packs import load_pack_file
+
+    pack = load_pack_file(Path(__file__).resolve().parents[2] / "packs" / "2026-11-15.json")
+    files = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "CLAUDE.md"]
+    oids = {path: hashlib.sha1(path.encode()).hexdigest() for path in files}
+
+    def handler(args):
+        if args[0] == "ls-tree":
+            return "".join(f"100644 blob {oids[path]}\t{path}\n" for path in files)
+        if args[0] == "show":
+            return "# notes\n"
+        if "fetch" in args:
+            return ""
+        return None
+
+    result = detect_files_local(FakeRepo(handler), pack)
+    rule_ids = {hit.rule_id for hit in result.hits}
+    assert "openclaw.workspace-conjunction" in rule_ids
+
+
+def test_detect_files_local_parses_gitignore_patterns():
+    # Known defect D-18, git twin: "/.cursor" ignores the folder like ".cursor/".
+    from pathlib import Path
+
+    from detect.packs import load_pack_file
+
+    pack = load_pack_file(Path(__file__).resolve().parents[2] / "packs" / "2026-11-15.json")
+    files = [".gitignore"]
+
+    def handler(args):
+        if args[0] == "ls-tree":
+            return "100644 blob " + "e" * 40 + "\t.gitignore\n"
+        if args[0] == "show":
+            return "/.cursor\n!.claude/settings.json\n"
+        if "fetch" in args:
+            return ""
+        return None
+
+    assert files
+    result = detect_files_local(FakeRepo(handler), pack)
+    tagged = {(hit.rule_id, hit.evidence.get("line")) for hit in result.hits}
+    assert ("cursor.baseline.file.cursor", "/.cursor") in tagged
+    # The negation line is recorded too (held out unless the old matcher counted it).
+    assert {line for _rule, line in tagged} == {"/.cursor", "!.claude/settings.json"}
+    assert {
+        hit.evidence["gitignore_class"]
+        for hit in result.hits
+        if hit.evidence.get("line") == "!.claude/settings.json"
+    } == {"negation"}
+
+
+def test_detect_history_local_records_the_head_commit_it_walked():
+    # Known defect D-20, git twin: the newest walked commit is HEAD.
+    repo = FakeRepo(lambda args: _LOGGED if args[0] == "log" else None)
+    stats = detect_history_local(repo, PACK, limit=100)["author"].stats
+    assert stats["head_oid"] == _LOGGED.split("\x1f", 1)[0].strip()

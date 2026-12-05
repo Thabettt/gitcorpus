@@ -60,6 +60,8 @@ COLUMNS = [
     "days_since_push", "is_active_last_90d",
     "history_coverage", "history_complete",
     "is_archived", "license_spdx",
+    # two-bound headline (decision ledger 14.9); blank unless the input CSV carries them
+    "use_evidence_present", "review_only", "other_agents",
 ]
 
 # ---------------------------------------------------------------------------
@@ -98,6 +100,26 @@ def _to_int(v: str, default=0) -> int:
 def _to_float(v: str, default=0.0) -> float:
     try:    return float((v or "").strip())
     except (ValueError, TypeError): return default
+
+
+def optional_float(value: str | None) -> object:
+    """A float, or blank when the source cell is empty: missing is never 0."""
+    raw = (value or "").strip()
+    try:
+        return float(raw) if raw else ""
+    except ValueError:
+        return ""
+
+
+def history_cells(row: dict) -> tuple[object, str]:
+    """(coverage, complete) for the CSV; unknown stays blank, never 0 (R11)."""
+    raw = (row.get("history_coverage") or "").strip()
+    try:
+        coverage: object = float(raw) if raw else ""
+    except ValueError:
+        coverage = ""
+    flag = (row.get("history_complete") or "").strip()
+    return coverage, ("" if not flag else ("true" if _truthy(flag) else "false"))
 
 
 def aggregate_evidence(evidence_csv: Path):
@@ -291,7 +313,7 @@ def main() -> int:
             # Prefer commit_count (always populated); fall back to total_commits.
             commits = _to_int(row.get("commit_count") or row.get("total_commits"))
             authored_commits = _to_int(row.get("authored_commits"))
-            commit_ratio = _to_float(row.get("commit_ratio"))
+            commit_ratio = optional_float(row.get("commit_ratio"))
 
             # Best-effort per-agent authored-commit JSON (same shape as JS/TS).
             aba = authored_by_agent.get(full_name)
@@ -351,10 +373,13 @@ def main() -> int:
                 "age_at_adoption_days":       age_at_adoption_days,
                 "days_since_push":            days_since_push,
                 "is_active_last_90d":         is_active_last_90d,
-                "history_coverage":           _to_float(row.get("history_coverage")),
-                "history_complete":           "true" if _truthy(row.get("history_complete")) else "false",
+                "history_coverage":           history_cells(row)[0],
+                "history_complete":           history_cells(row)[1],
                 "is_archived":                "true" if archived else "false",
                 "license_spdx":               (row.get("license_spdx") or "").strip(),
+                "use_evidence_present":       (row.get("use_evidence_present") or "").strip(),
+                "review_only":                (row.get("review_only") or "").strip(),
+                "other_agents":               (row.get("other_agents") or "").strip(),
             })
             n_total += 1
             if n_total % 5_000 == 0:
