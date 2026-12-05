@@ -29,7 +29,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import ijson  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
 from serve.countries import country_name, income_group  # noqa: E402
@@ -80,6 +79,8 @@ COLUMNS = [
     "history_coverage", "history_complete",
     # misc flags
     "is_archived", "license_spdx",
+    # two-bound headline (decision ledger 14.9): the lower bound, and the lines kept apart
+    "use_evidence_present", "review_only", "other_agents",
     # seed-corpus metadata (joined from --global-corpus by full_name)
     "ecosystem_type", "primary_language_detected", "size_stratum",
 ]
@@ -203,6 +204,34 @@ def aggregate_evidence(detections_csv: Path):
     return family_counts, channel_sets, semantic_sets, evidence_totals, has_agents_md
 
 
+def headline_cells(document: dict) -> tuple[str, str, str]:
+    """``use_evidence_present``, ``review_only`` and ``other_agents`` for one repo.
+
+    The lower bound of the two-bound headline (decision ledger 14.9) and the two
+    lines kept apart from it. Each cell is blank when the document predates its
+    field, so an old run never reads as "false" or "none".
+    """
+    agents = set(document.get("agents") or ()) - {"Generic"}
+    use = document.get("use_evidence_families")
+    review = document.get("review_only_families")
+    other = document.get("other_current_families")
+    return (
+        "" if use is None else ("true" if agents and use else "false"),
+        "" if review is None else ("true" if not agents and review else "false"),
+        "" if other is None else "|".join(str(name) for name in other),
+    )
+
+
+def history_cells(det: dict) -> tuple[object, str]:
+    """(coverage, complete) for the CSV; unknown stays blank, never 0 (R11)."""
+    coverage = det.get("history_coverage")
+    complete = det.get("history_complete")
+    return (
+        coverage if isinstance(coverage, (int, float)) and not isinstance(coverage, bool) else "",
+        "" if complete is None else ("true" if complete else "false"),
+    )
+
+
 def owner_login_from(full_name: str) -> str:
     return (full_name.split("/", 1)[0] if "/" in full_name else full_name).strip().lower()
 
@@ -277,6 +306,7 @@ def main() -> int:
     n = 0
     agentic = 0
     with_country = 0
+    import ijson  # not installed by default; needed only to stream bundle.json
     with open(out_path, "w", newline="", encoding="utf-8") as outfh, \
          open(bundle_path, "rb") as infh:
         writer = csv.DictWriter(outfh, fieldnames=COLUMNS)
@@ -394,10 +424,13 @@ def main() -> int:
                 "age_at_adoption_days":      age_at_adoption_days,
                 "days_since_push":           days_since_push,
                 "is_active_last_90d":        is_active_last_90d,
-                "history_coverage":          det.get("history_coverage") or 0,
-                "history_complete":          "true" if det.get("history_complete") else "false",
+                "history_coverage":          history_cells(det)[0],
+                "history_complete":          history_cells(det)[1],
                 "is_archived":               "true" if archived else "false",
                 "license_spdx":              license_spdx,
+                "use_evidence_present":      headline_cells(det)[0],
+                "review_only":               headline_cells(det)[1],
+                "other_agents":              headline_cells(det)[2],
                 "ecosystem_type":              seed.get("ecosystem_type", ""),
                 "primary_language_detected":   seed.get("primary_language_detected", ""),
                 "size_stratum":                seed.get("size_stratum", ""),

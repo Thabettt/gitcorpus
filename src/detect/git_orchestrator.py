@@ -274,6 +274,7 @@ def _scan_one(
             country_iso=candidate.get("country_iso"),
             geo_confidence=candidate.get("geo_confidence"),
             virtuals=candidate.get("virtuals") or {},
+            headline_families=pack.headline_family_ids(),
         )
         scan.document = _repo_document(scan)
         return scan
