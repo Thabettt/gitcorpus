@@ -25,7 +25,7 @@ from detect.attribution import (
     propagate_pr_commits,
 )
 from detect.content_attribution import CONTENT_CHANNEL, classify_agents_md
-from detect.gitignore import gitignore_candidates, gitignore_hits, raw_lines
+from detect.gitignore import gitignore_evidence
 from detect.packs import Pack
 from detect.structured import content_candidates, declared_literal_paths, evaluate_file_rules
 from discover.pipeline import Deps
@@ -128,9 +128,9 @@ def _raw_text(
     return response.text, None, None
 
 
-def _gitignore_paths(
+def _gitignore_text(
     deps: Deps, full_name: str, *, ref: str | None = None, on_response: OnResponse
-) -> tuple[dict[str, tuple[str, str]], str | None, FailureKind | None]:
+) -> tuple[str, str | None, FailureKind | None]:
     text, error, failure_kind = _raw_text(
         deps,
         f"{API_BASE}/repos/{full_name}/contents/.gitignore",
@@ -138,8 +138,8 @@ def _gitignore_paths(
         on_response=on_response,
     )
     if text is None:
-        return {}, error, failure_kind
-    return gitignore_candidates(text), None, None
+        return "", error, failure_kind
+    return text, None, None
 
 
 def _literal_candidates(pack: Pack) -> tuple[str, ...]:
@@ -277,32 +277,29 @@ def detect_files(
                     tree_sha=presence.tree_sha,
                     ref=presence.ref,
                 )
-        ignored, ignore_error, ignore_failure = _gitignore_paths(
+        ignore_text, ignore_error, ignore_failure = _gitignore_text(
             deps, full_name, ref=ref, on_response=on_response
         )
         if ignore_error is not None:
             status = "partial"
             notes.append(f"gitignore: {ignore_error}")
             failure_kind = _merge_failure_kind(failure_kind, ignore_failure)
-        elif ignored:
-            ignored_presence = FilePresence(
-                repo_full_name=full_name,
-                paths=frozenset(ignored),
-                truncated=False,
-                source="gitignore",
-            )
-            legacy_presence = FilePresence(
-                repo_full_name=full_name,
-                paths=raw_lines(ignored),
-                truncated=False,
-                source="gitignore",
-            )
-            legacy = frozenset(
-                (hit.rule_id, str(hit.evidence.get("path")))
-                for hit in match_files(pack, legacy_presence, agents)
-            )
+        elif ignore_text:
+            # Known defect D-18: parsed as patterns, nothing the old matcher counted lost.
             hits.extend(
-                gitignore_hits(match_files(pack, ignored_presence, agents), ignored, legacy)
+                gitignore_evidence(
+                    ignore_text,
+                    lambda paths: match_files(
+                        pack,
+                        FilePresence(
+                            repo_full_name=full_name,
+                            paths=paths,
+                            truncated=False,
+                            source="gitignore",
+                        ),
+                        agents,
+                    ),
+                )
             )
         hits = dedupe_hits(hits)
         # Multi-path rules carry "paths", not "path" (known defect D-1).

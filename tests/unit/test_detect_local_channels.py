@@ -1041,7 +1041,14 @@ def test_detect_files_local_parses_gitignore_patterns():
     assert files
     result = detect_files_local(FakeRepo(handler), pack)
     tagged = {(hit.rule_id, hit.evidence.get("line")) for hit in result.hits}
-    assert tagged == {("cursor.baseline.file.cursor", "/.cursor")}
+    assert ("cursor.baseline.file.cursor", "/.cursor") in tagged
+    # The negation line is recorded too (held out unless the old matcher counted it).
+    assert {line for _rule, line in tagged} == {"/.cursor", "!.claude/settings.json"}
+    assert {
+        hit.evidence["gitignore_class"]
+        for hit in result.hits
+        if hit.evidence.get("line") == "!.claude/settings.json"
+    } == {"negation"}
 
 
 def test_detect_history_local_records_the_head_commit_it_walked():
