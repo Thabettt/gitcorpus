@@ -18,7 +18,7 @@ Code: `tests/` (`unit/`, `integration/`, `contract/`, `golden/`, `js/`), `tests/
 | `golden/` | `TEST_DATABASE_URL` | byte-exact JSON and normalised HTML snapshots of every GET route + the OpenAPI pin |
 | `js/` | Node 18+ (pytest wrappers skip without it) | `applib`, `errors`, `modalfocus`, `recentfilters`, `rownav` |
 
-**2,437 collected Python tests** (1,248 unit, 471 integration, 714 contract, 4 golden), matching the README and re-counted with `pytest --collect-only` on 2026-12-03; 2,007 `test_` functions before parametrisation. The dev log records the growth: 350 (2026-10-01) → 1,020 (console build) → 1,140 (triage) → 1,435 → 1,514 → 1,633 (detection) → 1,701 (git) → 1,892 (exports).
+**2,649 collected Python tests** at `dc2804e` (1,452 unit, 473 integration, 720 contract, 4 golden), re-counted with `pytest --collect-only` on 2026-12-05; 2,172 `test_` functions before parametrisation. The dev log records the growth: 350 (2026-10-01) → 1,020 (console build) → 1,140 (triage) → 1,435 → 1,514 → 1,633 (detection) → 1,701 (git) → 1,892 (exports) → 2,437 (2026-12-03, `ef87a28`) → 2,606 and then 2,638 (PR #6) → 2,647 (PR #7) → 2,649 (R-3). Count with `pytest --collect-only`, not from saved terminal output, which drops lines.
 
 ## 12.2 Database safety
 
@@ -51,7 +51,7 @@ Code: `tests/` (`unit/`, `integration/`, `contract/`, `golden/`, `js/`), `tests/
 
 - `ruff check src tests` — rules `E, F, I, UP, B`, line length 100; `black --check` line length 100, target py312.
 - `mypy` gates `src/lib`, `src/limiter`, `src/store`, `src/scheduler` with `disallow_untyped_defs` for `limiter.buckets` and `limiter.classifier`. **Ratchet policy** (in `pyproject.toml`): expand one package at a time only when green; "never add a bare `# type: ignore`; overrides only tighten"; next: `discover, hydrate, enrich, serve`; end state deletes `follow_imports = "silent"`.
-- Coverage `fail_under = 93`: "a floor, not a target" (CI currently measures 91%, [15](15-known-defects.md) T-2); ratchet: raise by 1 whenever a phase's measured total exceeds the floor by ≥ 2 points, never lower it. Measured 93.41% at baseline (2026-10-02), then between 94.16% and 95.79% in every later dev-log entry; the log's last recorded figure is 94.16% (2026-10-18), and nothing after that date measures it.
+- Coverage `fail_under = 93`: "a floor, not a target" (93.61% locally at `dc2804e`; CI measured 91% while it was red, [15](15-known-defects.md) T-2); ratchet: raise by 1 whenever a phase's measured total exceeds the floor by ≥ 2 points, never lower it. Measured 93.41% at baseline (2026-10-02), then between 94.16% and 95.79% in every later dev-log entry up to 2026-10-18; after the red period, 93.64% (PR #6), 93.60% and 93.61% (`dc2804e`).
 
 ## 12.6 CI (`.github/workflows/ci.yml`)
 
@@ -61,6 +61,8 @@ On pushes to `main` and on pull requests, `concurrency: ci-<ref>` with cancel-in
 - **audit**: `pip-audit -r requirements.txt`, advisory (`continue-on-error`) "until first green run".
 
 **Status on 2026-12-05: green.** The workflow was red from 2026-11-09 to 2026-12-03 (16 failed runs; at `ef87a28`, 11 failing tests and 91% coverage; details in [15](15-known-defects.md) T-1 and T-2). The fixes landed in `4d5453b`, `62d2f09` and `918a789` and were merged as PR #5; the merge run on `main` (47255311405, 2026-12-04) passed in 24 min 28 s. About 17 of those minutes were one test waiting on token-pool pacing (T-3); with the fixture fixed on branch `fix/measurement-and-labelling` (PR #6) the full suite collects and passes 2,606 tests, 0 failed, coverage 93.64% on the development machine (an earlier note said 2,534: the count was read from saved terminal output, which drops lines; `pytest --collect-only` gives 2,606, and CI ran 2,607; with the later two-bound and `.gitignore` changes on the same branch, 2,638 pass, coverage 93.60%), and CI on PR #6 (run 47472948391, commit `d51b5e5`) passed: tests-linux in 2 min 57 s, tests-windows in 6 min 3 s, audit in 35 s. PR #6 was merged into `main` on 2026-12-05 as `afd01f3`; that merge run on `main` (47530956213) passed, tests-linux in 3 min 21 s, tests-windows in 7 min 51 s, audit in 31 s, against 24 min 28 s for the PR #5 merge run.
+
+**Later on 2026-12-05.** PR #7 (D-21, L-8) passed on its branch (tests-linux 3 min 1 s, tests-windows 8 min 6 s, audit 30 s) and was merged as `174af16`; its run on `main` was cancelled by the next push (`concurrency: cancel-in-progress`), and the following docs commit `5bf5808` passed. A run on the earlier docs-only commit `c8b601d` (47549712215) had failed on Linux in `test_planner_targets_created_windows_from_the_page_budget` with a `UniqueViolation` on `owners_login_key`: a real race between parallel discovery shards, not a flaky test ([15](15-known-defects.md) R-3). Its fix, `dc2804e`, passed on `main` (run 47573451622: tests-linux 3 min 24 s, tests-windows 8 min 7 s, audit 37 s), with 2,649 tests passing locally.
 
 Pinned runtime deps: `fastapi 0.142.2, jinja2 3.1.6, uvicorn 0.41.0, python-multipart 0.0.32, httpx 0.28.1, sqlalchemy 2.1.1, alembic 1.20.0, psycopg[binary] 3.3.6, redis 8.1.0, pydantic 2.13.5, pyyaml 6.0.3, geonamescache 3.0.2`; dev: `pytest 9.1.1, black 26.5.1, ruff 0.16.9, fakeredis[lua] 2.38.0, pytest-cov 7.1.0, pip-audit 2.10.1, mypy 2.3.1`.
 

@@ -20,7 +20,7 @@ The README states it at line 40 and the frozen spec (`design/spec.md`, "Frozen v
 
 | Decision | Consequence you can see in the code |
 |---|---|
-| No background crawl | One in-process `RunExecutor` thread (`serve/executor.py:633`); nothing runs when no run is queued. `hydrate/tail.py` is a *within-run* refresh driver, not a poller (ruling R2). |
+| No background crawl | One in-process `RunExecutor` thread (`serve/executor.py:695`); nothing runs when no run is queued. `hydrate/tail.py` is a *within-run* refresh driver, not a poller (ruling R2). |
 | Lifecycle resolves inside the run | 301 renames are followed and 404s become tombstones during hydration (`hydrate/repo_client.py`, `store/lifecycle.py`), never by a later sweep. |
 | The `shards.watermark` and `shards.tier` columns exist but are inert | Schema carried from the original v1 design; `scheduler/tiering.py` is 18 lines and the tiered scheduler was deleted under ruling R58. |
 | Detection never searches | A detect run only visits `run_items` of a finished search (`design/detection-pipeline.md` §"Frozen corpus"). |
@@ -55,7 +55,8 @@ src/
   store/      SQLAlchemy models, upserts, lifecycle (tombstones/renames), settings, bounded engine
   detect/     trace packs, API orchestrator + channels, structured predicates, content
               attribution, attribution/lifecycle, token pool, breaker, estimate,
-              git orchestrator, gitio, repo_walk, local channels, PR sidecar, gitlab, forge
+              git orchestrator, gitio, repo_walk, local channels, PR sidecar, gitlab, forge,
+              .gitignore line parsing
   serve/      FastAPI app, middleware, executor, runner, filter-spec, virtual params, pages,
               runs/exports, detect routes, analysis (+dataset/dashboard/diagnostics/
               explanations/adoption metrics), corpora, library, diff, quality, metrics,
@@ -68,7 +69,7 @@ tests/        unit / integration / contract / golden / js
 design/ findings/ docs/   research, frozen specs, plans, findings, runbooks (not runtime)
 ```
 
-Size at `ef87a28`: 36,052 lines of Python under `src/` across 86 tracked `.py` files; the largest are `enrich/geo_resolver.py` (1,868), `enrich/geo_validation.py` (1,581), `serve/detect.py` (1,479), `serve/pages.py` (1,441), `serve/analysis.py` (1,433), `detect/channels.py` (1,386), `detect/attribution.py` (1,347).
+Size at `dc2804e` (2026-12-05): 36,539 lines of Python under `src/` across 87 tracked `.py` files (`ef87a28`: 36,052 across 86; PR #6 added `detect/gitignore.py`); the largest are `enrich/geo_resolver.py` (1,868), `enrich/geo_validation.py` (1,581), `serve/detect.py` (1,480), `serve/pages.py` (1,441), `detect/channels.py` (1,426), `serve/analysis.py` (1,388), `detect/attribution.py` (1,371).
 
 **Layering rule (enforced).** `tests/unit/test_import_boundaries.py` makes the core packages (`lib`, `limiter`, `scheduler`, `discover`, `hydrate`, `enrich`, `store`) never import `serve` at runtime (imports under `if TYPE_CHECKING:` are exempt — the test walks the AST and skips them); a second test forbids `store` from importing `hydrate` at runtime, breaking the old `store`↔`hydrate` cycle. The rule is why the audit record lives in `src/lib/audit.py` (it was `src/serve/audit.py` until the Phase-1b hardening moved it): core code must emit telemetry without depending on the web layer. `detect` is deliberately *not* on the core list: both orchestrators import `RunPayload`/`RunPayloadItem` from `serve.executor` (`detect/orchestrator.py:39`, `detect/git_orchestrator.py:77`), because a detection's output *is* a run payload.
 

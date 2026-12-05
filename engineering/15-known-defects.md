@@ -14,22 +14,22 @@ Severity: **A** = wrong data in a stored result · **B** = misleading label or c
 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): both subscripts use `evidence.get("path")`; tests `test_detect_files_survives_multi_path_evidence` and `test_detect_files_local_survives_multi_path_evidence`. The 20 run-#166 repos were rescanned on 2026-12-05 as run 175 (import run 174; pack `2026-11-15`, code `e5f977e`, one token): no crash, 1 repo gone, 19 with signal and 17 with evidence of use. Run #166 itself is unchanged.
 
-- **Where**: `detect/channels.py:281-283` (`hit_paths = sorted({hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"})`), fed by `detect/structured.py:494-497`.
+- **Where**: `detect/channels.py:306-312` (`hit_paths = sorted({hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"})`), fed by `detect/structured.py:494-497`.
 - **Mechanism**: for a schema-v2 pack, `match_files` → `evaluate_file_rules` emits `{"source": "tree", "paths": [...]}` (plural) when a rule matches through more than one path — `relationship` rules (`same_stem`, `same_tree`) and multi-clause `allOf`. The subscript raises `KeyError`, which none of `detect_files`'s `except` clauses catch (`RequestFailed`, `PartialResultsError`, `ThrottledError`, `httpx.HTTPError`), so it escapes `_scan_repo`; `run_detection` turns it into `_failed_scan` — **every channel of that repo is lost**, not just `file`.
 - **Evidence**: run #166, 20 repos with `detection.notes == ["KeyError: 'path'"]` and `channels == {}` (e.g. `microsoft/mxc` ★1,395, `shanselman/winget-tui`, `bootc-dev/bcvk`, `vfarcic/dot-agent-deck`, `zircote/rlm-rs`, `antithesishq/snouty`). They are counted in `repos_unavailable` (219).
-- **Also exposed: git and hybrid runs.** `detect/local_channels.py:119` and `:164` build `probe_order` / `probe_paths` with the same `hit.evidence["path"]` subscript over `source == "tree"` hits, so a v2-pack git scan of the same repos would crash the same way (git runs #99/#101 used v1 packs, which never emit `paths`).
+- **Also exposed: git and hybrid runs.** `detect/local_channels.py` built `probe_order` / `probe_paths` with the same `hit.evidence["path"]` subscript over `source == "tree"` hits (now `local_channels.py:121` and `:166`, guarded by `evidence.get("path")`), so a v2-pack git scan of the same repos would have crashed the same way (git runs #99/#101 used v1 packs, which never emit `paths`).
 - **Fix**: use `hit.evidence.get("path")` and skip `None` (the `hit_paths` list is only used for v1 content probing anyway), or normalise multi-path evidence to also carry its first path. Add a unit test with a `same_stem` rule. Rescan or rebuild the 20 repos.
 
 ### D-2 · Stale stored default branch is reported as "repo not found" (B, new)
 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): a tree 404 with a stored ref retries once at the live default branch, and later calls use that ref (`test_detect_files_retries_a_stale_stored_branch_at_the_live_default`).
 
-- **Where**: `detect/orchestrator.py:168` passes `candidate["default_branch"]` (from the mutable `repos` mirror) as `ref`; `enrich/trees_first.fetch_tree` requests `GET /git/trees/{ref}?recursive=1`; `detect_files` maps *any* `RequestFailed(404)` to `status="unavailable", note="repo not found", failure_kind=NOT_FOUND` (`channels.py:399-405`).
+- **Where**: `detect/orchestrator.py:172` passes `candidate["default_branch"]` (from the mutable `repos` mirror) as `ref`; `enrich/trees_first.fetch_tree` requests `GET /git/trees/{ref}?recursive=1`; `detect_files` maps *any* `RequestFailed(404)` to `status="unavailable", note="repo not found", failure_kind=NOT_FOUND` (`channels.py:430-436`).
 - **Evidence**: run #166, 20 repos whose only note is `file: repo not found` while `author`, `pr_metadata`, `issue` … are `ok` and `total_commits` is in the hundreds/thousands (e.g. `CellScript-Labs/CellScript` stored branch `0.31`, `apollohg/react-native-rich-text-editor` `v1`, `gold-silver-copper/grift` `pure`). The history channel walks `object(expression: "HEAD")` and never sees the problem; only the tree fetch uses the stored name. Because `NOT_FOUND` is identity-retryable, each of these repos was retried on all four pool identities before giving up.
 - **Effect**: file evidence missing for 20 live repos; they inflate `repos_unavailable` and are labelled as gone.
 - **Fix**: fetch the tree at `HEAD` (or read `defaultBranchRef.name` from the history query, which already requests it) instead of the stored name; on a tree 404 with a non-null ref, retry once with `ref=None` (which discovers the live default branch via `GET /repos/{o}/{r}`).
 
-### D-3 · Pack `2026-11-15` builder bugs (A — fixed in `2026-12-01`; run #166 rebuild pending)
+### D-3 · Pack `2026-11-15` builder bugs (A — fixed in `2026-12-01`; the run #166 rebuild is superseded by a confirmatory re-run, [06 §6.10](06-trace-packs.md))
 
 Adjacent/watch families filed under `family_id = 'aider'` (429 repos, 381 misfiled), `.cursorrules` and OpenHands paths under two lifecycles, six compatibility twins, 13 retired-family rules written as `legacy`. Full account and the expected rebuilt numbers: [06 §6.10](06-trace-packs.md). The planned `scripts/rebuild_run.py` does not exist yet.
 
@@ -37,7 +37,7 @@ Adjacent/watch families filed under `family_id = 'aider'` (429 repos, 381 misfil
 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): each configuration hit is judged on its own currency (`test_legacy_configuration_after_current_activity_is_not_currently_configured`).
 
-- **Where**: `detect/orchestrator.py:569-572` — `currently_configured` checks the family card's *running* `current_presence`, not the hit's own flags, so a configuration hit processed before the first current-presence hit does not set it.
+- **Where**: `detect/orchestrator.py:616-618` — `currently_configured` checks the family card's *running* `current_presence`, not the hit's own flags, so a configuration hit processed before the first current-presence hit does not set it.
 - **Evidence**: the 2026-11-29 trial found no affected repo before or after the `2026-12-01` corrections.
 - **Fix**: evaluate `semantics == "configuration" and hit.is_current and hit.metric_eligibility.get("current_presence")` per hit ("a separate small commit, with a test, and it changes no numbers").
 - **The direction that can go wrong** (added 2026-12-05). A configuration hit that is itself current and eligible sets `current_presence` on the same pass, so it is never missed. The wrong case is the reverse: a **non-current** configuration hit (a legacy or retired file) processed *after* any current hit of the same family marks the family "currently configured". Run #166: **0 of 14,123** configured (repo, family) pairs lack current configuration evidence. File hits are processed first, so the case doesn't arise in practice; it stays latent.
@@ -50,11 +50,11 @@ Adjacent/watch families filed under `family_id = 'aider'` (429 repos, 381 misfil
 
 ### D-6 · `runs.incomplete_shards` means "partial" for detect runs (B)
 
-`execute_run` writes `incomplete_shards = 1 if payload.incomplete else 0` for every run kind (`serve/executor.py:527`). For a find run it reads like a shard count and is not one either. Rename or document; consoles and docs that print "1 incomplete shard" for a detection are misreading a boolean.
+`execute_run` writes `incomplete_shards = 1 if payload.incomplete else 0` for every run kind (`serve/executor.py:589`). For a find run it reads like a shard count and is not one either. Rename or document; consoles and docs that print "1 incomplete shard" for a detection are misreading a boolean.
 
 ### D-7 · `experimental` adoption level is unreachable at the default window (B, new)
 
-`adoption_level` (`attribution.py:391`): `experimental` iff `0 < ratio < 0.01`. With `windows.commits = 100` (API) or `clone.depth = 100` (git), at most 100 eligible commits exist, so the smallest non-zero ratio is 0.01 → `limited`. Run #166: 0 repos `experimental`. History matters when reading older runs: until commit `7e4ce6f` (2026-10-19, "classify zero-AI repos as none") a ratio of exactly `0.0` was labelled `experimental`, which is why git run #99 shows 6,540 `experimental` repos — every one with `commit_ratio = 0.0` — while run #101 (same corpus, after the fix) shows 9,906 `none` and no `experimental`. Either document the level as "only with windows > 100" or define levels on counts for small windows.
+`adoption_level` (`attribution.py:404`): `experimental` iff `0 < ratio < 0.01`. With `windows.commits = 100` (API) or `clone.depth = 100` (git), at most 100 eligible commits exist, so the smallest non-zero ratio is 0.01 → `limited`. Run #166: 0 repos `experimental`. History matters when reading older runs: until commit `7e4ce6f` (2026-10-19, "classify zero-AI repos as none") a ratio of exactly `0.0` was labelled `experimental`, which is why git run #99 shows 6,540 `experimental` repos — every one with `commit_ratio = 0.0` — while run #101 (same corpus, after the fix) shows 9,906 `none` and no `experimental`. Either document the level as "only with windows > 100" or define levels on counts for small windows.
 
 ### D-8 · Summary `agents` / `channels` are hit counts (B — documentation hazard)
 
@@ -72,7 +72,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): crashed scans get `failure_class="fatal"` (`test_crashed_scans_are_classed_as_fatal`).
 
-`detect/orchestrator.py:999` calls `_failed_scan(candidate, exc)` without a `failure_class`, so the 20 crashed repos of run #166 have `failure_class = null`. The analysis `failed` total (`detection->>'failure_class' IS NOT NULL`, `serve/analysis.py::_totals`) therefore reports **0** for a run in which 20 scans raised; the repo CSV's `failure_class` column is blank for them. Git runs classify every failure (`dead`/`transient`/`local`/`fatal`). Fix: pass `failure_class="fatal"` (as `git_orchestrator._settle_scan` already does for its own crash path).
+Before the fix, `detect/orchestrator.py` called `_failed_scan(candidate, exc)` without a `failure_class` (now `orchestrator.py:1143` passes `failure_class="fatal"`), so the 20 crashed repos of run #166 have `failure_class = null`. The analysis `failed` total (`detection->>'failure_class' IS NOT NULL`, `serve/analysis.py::_totals`) therefore reports **0** for a run in which 20 scans raised; the repo CSV's `failure_class` column is blank for them. Git runs classify every failure (`dead`/`transient`/`local`/`fatal`). Fix: pass `failure_class="fatal"` (as `git_orchestrator._settle_scan` already does for its own crash path).
 
 ### D-12 · The pool's cost profile under-prices v2 PR queries (C, new)
 
@@ -94,7 +94,7 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): `Pack.headline_family_ids()` limits the headline to `active` and `legacy-only` families; the rest are listed in `other_current_families`.
 
-- **Where**: `detect/orchestrator.py:629`. `_lifecycle_projection` builds `current_families` from every family with current presence, and `_repo_document` uses that list as `agents`. Nothing filters by family category, so adjacent and watch families (Serena, SpecKit, Rulesync, Taskmaster, ChatGPT, …) count like coding agents.
+- **Where**: `detect/orchestrator.py:638`. `_lifecycle_projection` builds `current_families` from every family with current presence, and `_repo_document` uses that list as `agents`. Nothing filters by family category, so adjacent and watch families (Serena, SpecKit, Rulesync, Taskmaster, ChatGPT, …) count like coding agents.
 - **Evidence**: run #166 has **26 repos** "with signal" only through adjacent or watch families, and 385 carry at least one. This contradicts the stated rule "detect broadly, count narrowly" ([06 §6.9](06-trace-packs.md), [14 §14.5](14-decision-ledger.md)). X-1 records the same gap in the comparison CSV.
 - **Effect**: `repos_with_signal` is 26 too high (+0.15 pp on Rust), and family views include non-agents.
 - **Fix**: compute the headline's families from coding-agent categories only, and keep the others visible in their own list. The filter works on family ids, so it needs correct filing: under `2026-11-15` the misfiled adjacent rows carry `family_id = 'aider'` and still count (D-3).
@@ -173,7 +173,7 @@ Ruling R30. A 5 h 40 m detection blocks every other run and every `GET /vsearch/
 
 ### R-3 · Parallel shard flushes could collide on a new owner (C, new 2026-12-05)
 
-**Status:** Fixed on `main` (2026-12-05): `_upsert_owners` takes a transaction-level advisory lock (`pg_advisory_xact_lock`) first, so owner upserts run one at a time. Test `test_owner_upserts_wait_for_each_other`.
+**Status:** Fixed on `main` (2026-12-05, `dc2804e`; CI green on it): `_upsert_owners` takes a transaction-level advisory lock (`pg_advisory_xact_lock`) first, so owner upserts run one at a time. Test `test_owner_upserts_wait_for_each_other`.
 
 - **Where**: `store/upserts._upsert_owners` reads which owners exist, then inserts the rest with `ON CONFLICT (id)`. Discovery shards flush in parallel threads (`discover/pipeline.run_search_discovery`), and one owner can have repos in several date shards.
 - **Evidence**: CI run 47549712215 (commit `c8b601d`, docs only) failed on Linux in `test_planner_targets_created_windows_from_the_page_budget` with `UniqueViolation` on `owners_login_key`, raised from `_upsert_owners`. Two flushes both saw the owner as new; the second insert hit the non-arbiter `login` index. It didn't reproduce locally in 60 rounds of 12 simultaneous flushes, so the test pins the lock rather than the race.
@@ -190,7 +190,7 @@ Ruling R30. A 5 h 40 m detection blocks every other run and every `GET /vsearch/
 
 ## Labelling tool (`scripts/trace_pack_validation_sample.py`)
 
-Never run: there is no `packs/validation/` folder. The defects below would bite on first use. A revised labelling protocol was written outside this repo on 2026-12-05, in the dissecting-literature analysis. It keeps the tool's `draw` / `score` / `apply` round trip, its Wilson gate and its 60-row strata, and needs the fixes below.
+First used on 2026-12-05, for the cluster's Rust `codex.branch` pilot: `draw` (run #166, a NIST-beacon seed) and `audit --sizes V=20,D=5`, at `e5f977e`, written outside this repo; redrawing reproduces the files byte for byte. `score`, `agree` and `apply` have not run yet, and there is still no `packs/validation/` folder. The pilot predates the L-8 fix and built its own opaque sheets. The defects below were found before that first use. A revised labelling protocol was written outside this repo on 2026-12-05, in the dissecting-literature analysis. It keeps the tool's `draw` / `score` / `apply` round trip, its Wilson gate and its 60-row strata, and needs the fixes below.
 
 ### L-1 · `apply` keeps only the last stratum's precision for each rule (C, certain on first `apply`; new 2026-12-05)
 
@@ -225,7 +225,7 @@ Never run: there is no `packs/validation/` folder. The defects below would bite 
 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), merged into `main` 2026-12-05 as `afd01f3`): per-channel locations and blind, shuffled rater sheets.
 
-- **Where**: `github_url` sends file rows to `blob/HEAD/<path>`, which moves with the branch.
+- **Where** (before the fix): `github_url` sent file rows to `blob/HEAD/<path>`, which moves with the branch. It was replaced by `location()` in the sampler.
 - **Mechanism**: for `.gitignore` rows the "path" is the ignored entry (for example `.claude/`), so the link 404s or opens the wrong thing.
 - **Fix**: permalinks per channel. Send `.gitignore` rows to `.gitignore` itself at a commit, branch rows to their PR, and propagated `pr_metadata` rows to the source PR.
 
@@ -262,11 +262,11 @@ Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative contro
 
 ### X-2 · Detection windows are not adjustable from the console (B, new)
 
-`POST /detections/from/{run_id}` (`serve/detect.py:1173`) always submits `windows = {commits: 100, prs: 100, issues: 100}`. `parse_detect_spec` accepts 1–1,000 and the README and `docs/detection-tiers.md` describe the windows as adjustable per run, but no form field or JSON route sets them. Only `clone.depth` (1–5,000) is adjustable. Either add the controls or correct the docs.
+`POST /detections/from/{run_id}` (`serve/detect.py:1174`) always submits `windows = {commits: 100, prs: 100, issues: 100}`. `parse_detect_spec` accepts 1–1,000 and the README and `docs/detection-tiers.md` describe the windows as adjustable per run, but no form field or JSON route sets them. Only `clone.depth` (1–5,000) is adjustable. Either add the controls or correct the docs.
 
 ### X-3 · Bundles never carry raw upstream JSON (B, new)
 
-- **Where**: `serve/executor.py:45` declares `RunPayloadItem.raw: dict | None = None`, and `_bundle_item` (`executor.py:119-120`) writes `item.raw` when it is set, otherwise `_snapshot_item(item)`. None of the four constructors sets `raw`: `serve/runner.py:847` (find), `serve/app.py:291` (import), `detect/orchestrator.py:1097` (API) and `detect/git_orchestrator.py:1179` (git/hybrid).
+- **Where**: `serve/executor.py:48` declares `RunPayloadItem.raw: dict | None = None`, and `_bundle_item` (`executor.py:122-123`) writes `item.raw` when it is set, otherwise `_snapshot_item(item)`. None of the four constructors sets `raw`: `serve/runner.py:847` (find), `serve/app.py:291` (import), `detect/orchestrator.py:1241` (API) and `detect/git_orchestrator.py:1180` (git/hybrid).
 - **Effect**: every bundle item is a run-item snapshot, the same columns as `run_items` (plus the `detection` document for detect runs). The README promises otherwise: Stage 9 says the run persists "the raw upstream JSON per repo", and the glossary, the comparison table and `PRODUCT.md` all speak of raw upstream responses or evidence. A study that cites the bundle as its "raw layer" has the normalised snapshot, not GitHub's response.
 - **Fix**: either have the hydration path keep the GraphQL node per repo in `raw` (bundle size grows, chiefly for find runs), or correct the four doc passages to say "snapshot".
 
@@ -274,7 +274,7 @@ Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative contro
 
 ### T-1 · Tests depended on the developer's GitHub tokens (C; fixed in `4d5453b`, merged in PR #5)
 
-- **Where**: `serve/detect.py:1241-1255`. `POST /detections/from/{run_id}` calls `token_mode_error(settings.detect_token_mode, len(load_tokens()))` before the validations the tests target, and `lib/gh_client.load_tokens` reads `GITHUB_TOKENS` / `GITHUB_TOKEN` from the real environment. No test fixture clears or sets them.
+- **Where**: `serve/detect.py:1242-1256`. `POST /detections/from/{run_id}` calls `token_mode_error(settings.detect_token_mode, len(load_tokens()))` before the validations the tests target, and `lib/gh_client.load_tokens` reads `GITHUB_TOKENS` / `GITHUB_TOKEN` from the real environment. No test fixture clears or sets them.
 - **Evidence**: CI run 47179438213 (2026-12-03, `ef87a28`): eight `tests/contract/test_detect_routes.py` start tests (`test_start_detection_creates_run_and_submits_runner`, `…_records_fast_mode_and_shows_it`, `…_rejects_empty_source_run`, `…_rejects_unknown_agents`, `…_validates_agents_against_the_submitted_pack`, `test_options_error_page_keeps_the_submitted_pack_and_selection`, `test_start_rejects_a_channel_the_pack_cannot_feed`, `test_start_stores_the_whole_roster_as_an_unfiltered_scan`) get `400` on Linux and Windows, because CI has no token and single mode needs one. All eight pass on the development machine, which has four. The golden snapshot of `/partials/detections/{id}/estimate` had the same dependency: it renders the configured token count ("spread over 4 tokens"), so it was captured with the developer's four real tokens and could never match in CI.
 - **Fix (applied)**: an autouse fixture in `tests/contract/test_detect_routes.py` sets `GITHUB_TOKEN=test-token` and clears `GITHUB_TOKENS`; a new test, `test_start_single_token_detection_rejects_when_no_token_is_configured`, pins the 400 with no token; `tests/golden/conftest.py::golden_observations` pins four fake `GITHUB_TOKENS` while it renders, which reproduces the committed estimate snapshot exactly.
 
@@ -289,4 +289,4 @@ Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative contro
 
 - **Where**: `tests/unit/test_detect_orchestrator.py`, the `_GRAPHQL_HEADERS` / `_RATE_LIMIT` fixtures and the `/user` handler of `_pool_account_deps`, which sent a rate-limit reset of `4102444800` (2100-01-01).
 - **Effect**: `DetectionTokenPool._resource_interval` spreads the remaining budget over the time to reset; with a reset ~73 years away the rate hits its floor (0.001/s), so each identity is paced ~1,000 s between dispatches. `test_pool_marks_a_repo_unavailable_only_after_every_account_misses` needs five leases on four identities, so its fifth lease waited ~1,000 s. The test passed, but slowly (most of the ~25-minute suite and of CI's 24 min), and looked like a hang under a watcher. Production is unaffected: GitHub's reset is always within the hour.
-- **Status:** Fixed on branch `fix/measurement-and-labelling` (PR #6): the fixtures send a reset one hour ahead, as GitHub does; the test takes ~1 s. `tests/unit/test_detect_token_pool.py` still uses the far-future reset in tests that need only one lease per identity.
+- **Status:** Fixed on branch `fix/measurement-and-labelling` (PR #6, merged into `main` 2026-12-05 as `afd01f3`): the fixtures send a reset one hour ahead, as GitHub does; the test takes ~1 s. `tests/unit/test_detect_token_pool.py` still uses the far-future reset in tests that need only one lease per identity.

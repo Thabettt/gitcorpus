@@ -34,6 +34,7 @@ Every significant engineering decision in one place: what was chosen, what was r
 | Settings: env → DB row → default, env-pinned read-only; corpus preset leaves token mode alone | config file | operator edits without restarts; an env pin is authoritative; pool4 is an attestation, not a speed knob | [01 §1.8](01-runtime-substrate.md) |
 | Dead code is deleted, quarantined surfaces enumerated (R58 supersedes R24/R57) | keep unwired code "for later" | "dead code is a trap; deleted work is recoverable from git" | [03 §3.10](03-find-pipeline.md), [12 §12.3](12-quality-gates.md) |
 | Migration 0027 builds indexes `CONCURRENTLY` | blocking builds (0005–0007, 0020, 0022, 0025) | detections must keep writing during upgrades | [01 §1.7](01-runtime-substrate.md) |
+| Owner upserts serialised by a transaction-level advisory lock (2026-12-05) | retry on `IntegrityError`; leave the read-then-write race | parallel discovery shards collided on a new owner's login and ended the run (CI run 47549712215); a lock is deterministic and cheap next to API-bound discovery; a retry would double-count batch stats | [03 §3.6](03-find-pipeline.md), [15](15-known-defects.md) R-3 |
 
 ## 14.3 Talking to GitHub
 
@@ -69,12 +70,12 @@ Every significant engineering decision in one place: what was chosen, what was r
 | Packs are frozen, versioned, independent; fixes ship as new versions | edit in place | evidence rows must be reproducible against the exact rules that produced them; `2026-11-15` bugs → `2026-12-01` | [06 §6.1](06-trace-packs.md) |
 | v1 = the papers' heuristics verbatim (+ `CONVENTIONS.md` exclusion) | own rule set only | comparability with Robbes et al.; replication via `2026-10-19` | [06 §6.2](06-trace-packs.md) |
 | v2 lifecycle model: families, rule lifecycle, semantics, metric eligibility, rejection ledger | flat regex → agent | "ever observed" ≠ "currently configured" ≠ "authored commits"; review bots ≠ authorship | [06 §6.4–6.5](06-trace-packs.md) |
-| "Detect broadly, count narrowly": adjacent/watch families stored but excluded from the coding-agent denominator | omit them / count them | visibility without inflation. **Not yet enforced in the headline**: 26 run-#166 repos count only through adjacent or watch families ([15](15-known-defects.md) D-16) | [06 §6.9](06-trace-packs.md) |
+| "Detect broadly, count narrowly": adjacent/watch families stored but excluded from the coding-agent denominator | omit them / count them | visibility without inflation. Enforced in the headline since PR #6 (`Pack.headline_family_ids()`); before it, 26 run-#166 repos counted only through adjacent or watch families ([15](15-known-defects.md) D-16) | [06 §6.9](06-trace-packs.md), [07 §7.7](07-api-detection.md) |
 | Ambiguous words match only exact logins or corroborated names | substring on names | humans named Claude; the `cursor` noun | [06 §6.3](06-trace-packs.md) |
 | `Generic` (`AGENTS.md`) is a marker, never scored; content attribution only when exactly one agent is addressed, only as fallback | count `AGENTS.md` mentions | 100-file sample: bare mentions agree 12–98% | [06 §6.8](06-trace-packs.md), [07 §7.7](07-api-detection.md) |
 | Only the final trailer block is parsed | regex anywhere in messages | prose tokens like `Herder-Session:` | [06 §6.6](06-trace-packs.md) |
 | Release gate: rollup, one-status-per-path, retired-family consistency | review by eye | the three `2026-11-15` builder bugs | [06 §6.10](06-trace-packs.md) |
-| Rebuild run #166 from stored rows under `2026-12-01` instead of re-scanning | re-scan | a re-scan can't repeat the window; corrections never widen a match | [06 §6.10](06-trace-packs.md) |
+| ~~Rebuild run #166 from stored rows under `2026-12-01` instead of re-scanning~~ **Superseded 2026-12-05** by "label before the confirmatory re-run" (14.9): one re-run of every stack on the post-labelling pack | re-scan | a re-scan can't repeat the window; corrections never widen a match. The rebuild script was never written | [06 §6.10](06-trace-packs.md) |
 
 ## 14.6 Detection: methods and engineering
 
@@ -108,6 +109,10 @@ Every significant engineering decision in one place: what was chosen, what was r
 | Analysis from one versioned snapshot keyed to `finished_at`, built at completion, stampede-locked | compute per request | report and dashboard must agree; cold build 44 s for #166 | [10 §10.4](10-analysis.md) |
 | Diagnostics with Wilson intervals, sensitivity envelopes, owner clusters, "bounded observation" language | headline percentages only | defensibility of every number | [10 §10.3](10-analysis.md) |
 | Keep all repos; window commits (adoption window, cutoff 2025-01-01 for cohorts) | exclude pre-cutoff repos | the installed base is where adoption happens | [10 §10.2](10-analysis.md) |
+| Record the code version (`{commit, dirty}`) in every bundle and detect summary, taken once at import (2026-12-05, R10) | trust the operator's notes | no stored run before PR #6 could say which code produced it | [01 §1.3](01-runtime-substrate.md) |
+| Unknown values exported blank, never 0 (coverage, completeness, commit ratio) | write 0 / `false` | the cross-stack exporters wrote 0% coverage for all 11,293 Go repos; an unknown must never look like a measurement | [09 §9.5](09-detection-persistence-and-exports.md), [15](15-known-defects.md) X-1 |
+| Every stored excerpt e-mail-redacted, with an address cut at the excerpt's edge widened first (2026-12-05) | redact only commit messages | instruction-file snippets were stored unredacted; truncation could leave `jdoe@examp` | [06 §6.8](06-trace-packs.md), [15](15-known-defects.md) D-21 |
+| Rater sheets carry opaque IDs; the mapping lives in a separate key (2026-12-05) | show the sampler's item IDs | IDs named the stratum and the decoys, breaking blinding | [06 §6.11](06-trace-packs.md), [15](15-known-defects.md) L-8 |
 
 ## 14.8 Process
 
