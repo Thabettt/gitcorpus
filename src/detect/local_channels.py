@@ -21,7 +21,7 @@ from detect.attribution import (
 )
 from detect.channels import ChannelResult
 from detect.content_attribution import CONTENT_CHANNEL, classify_agents_md
-from detect.gitignore import gitignore_candidates, gitignore_hits, raw_lines
+from detect.gitignore import gitignore_evidence
 from detect.gitio import (
     CommitRecord,
     GitError,
@@ -151,25 +151,15 @@ def detect_files_local(
         contents = repo.read_blobs(requested)
     ignore_text = contents.get(".gitignore")
     if ignore_text:
-        ignored = gitignore_candidates(ignore_text)  # known defect D-18
-        if ignored:
-            legacy = frozenset(
-                (hit.rule_id, str(hit.evidence.get("path")))
-                for hit in match_files(
-                    pack, FilePresence("", raw_lines(ignored), False, "gitignore"), agents
-                )
+        # Known defect D-18: parsed as patterns, nothing the old matcher counted lost.
+        hits.extend(
+            gitignore_evidence(
+                ignore_text,
+                lambda paths: match_files(
+                    pack, FilePresence("", paths, False, "gitignore"), agents
+                ),
             )
-            hits.extend(
-                gitignore_hits(
-                    match_files(
-                        pack,
-                        FilePresence("", frozenset(ignored), False, "gitignore"),
-                        agents,
-                    ),
-                    ignored,
-                    legacy,
-                )
-            )
+        )
     hits = dedupe_hits(hits)
     probe_paths = sorted(
         {
