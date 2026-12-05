@@ -60,6 +60,8 @@ COLUMNS = [
     "days_since_push", "is_active_last_90d",
     "history_coverage", "history_complete",
     "is_archived", "license_spdx",
+    # two-bound headline (decision ledger 14.9); blank unless the input CSV carries them
+    "use_evidence_present", "review_only", "other_agents",
 ]
 
 # ---------------------------------------------------------------------------
@@ -375,6 +377,9 @@ def main() -> int:
                 "history_complete":           history_cells(row)[1],
                 "is_archived":                "true" if archived else "false",
                 "license_spdx":               (row.get("license_spdx") or "").strip(),
+                "use_evidence_present":       (row.get("use_evidence_present") or "").strip(),
+                "review_only":                (row.get("review_only") or "").strip(),
+                "other_agents":               (row.get("other_agents") or "").strip(),
             })
             n_total += 1
             if n_total % 5_000 == 0:
