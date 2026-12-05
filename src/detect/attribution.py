@@ -379,8 +379,21 @@ def redact_emails(text: str) -> str:
     return _EMAIL.sub("<email>", text)
 
 
+def redact_span(text: str, start: int, end: int) -> str:
+    """Return ``text[start:end]`` with e-mail addresses redacted.
+
+    An address the span cuts through is widened to its full length first, so a
+    partial address such as ``jdoe@example`` can't slip past the pattern.
+    """
+
+    for match in _EMAIL.finditer(text, max(0, start - 320), min(len(text), end + 320)):
+        if match.start() < end and match.end() > start:
+            start, end = min(start, match.start()), max(end, match.end())
+    return redact_emails(text[start:end])
+
+
 def _snippet(text: str, start: int, end: int) -> str:
-    return redact_emails(text[max(0, start - 30) : end + 70])[:100]
+    return redact_span(text, max(0, start - 30), end + 70)[:100]
 
 
 def is_noise_commit(message: str) -> bool:

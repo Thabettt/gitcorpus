@@ -137,10 +137,67 @@ def test_locations_lead_to_the_evidence(tool):
 
 def test_rater_sheet_withholds_the_detector_call_and_shuffles(tool, tmp_path):
     manifest = tool.allocate(_candidates(60, 0), pulse="p", stack="rust")
-    sheet = tool.rater_sheet(manifest, rater_id="human-1", pulse="p")
+    sheet, key = tool.rater_sheet(manifest, rater_id="human-1", pulse="p")
     assert {"stratum", "substratum", "rule_id", "family", "population"} & set(sheet[0]) == set()
     assert {"item_id", "repo", "where", "rater_id", "label", "started_at"} <= set(sheet[0])
-    assert [row["item_id"] for row in sheet] != [row["item_id"] for row in manifest[: len(sheet)]]
+    shown = [row["item_id"] for row in tool.unblind(sheet, key)]
+    assert shown != [row["item_id"] for row in manifest[: len(sheet)]]
+
+
+# --- L-8: sheets that reveal neither the stratum nor the decoys --------------------
+
+
+def _pilot_audit(tool) -> list[dict]:
+    manifest = tool.allocate(_candidates(100, 100), pulse="p", stack="rust")
+    decoys = [
+        {"repo": f"d/r{i}", "channel": "file", "evidence": {"source": "tree", "path": "AGENTS.md"}}
+        for i in range(20)
+    ]
+    return tool.audit_sample(
+        manifest,
+        groups={"V2": "V"},
+        decoys=decoys,
+        pulse="p",
+        stack="rust",
+        sizes={"V": 20, "D": 5},
+    )
+
+
+def test_rater_sheet_ids_are_opaque_and_the_key_maps_them_back(tool):
+    audit = _pilot_audit(tool)
+    sheet, key = tool.rater_sheet(audit, rater_id="human-1", pulse="p")
+    ids = [row["item_id"] for row in sheet]
+    assert sorted(ids) == [f"R{n:03d}" for n in range(1, len(audit) + 1)]
+    telltales = ("rust:", ":D:", "V2", "sole", "corroborated", "decoy")
+    assert [v for row in sheet for v in row.values() if any(t in str(v) for t in telltales)] == []
+    assert {row["opaque_id"] for row in key} == set(ids)
+    assert {row["item_id"] for row in key} == {row["item_id"] for row in audit}
+    assert {row["sheet"] for row in key} == {"human-1"}
+
+
+def test_unblind_maps_each_raters_ids_back_although_they_collide(tool):
+    manifest = tool.allocate(_candidates(30, 0), pulse="p", stack="rust")
+    ai_sheet, ai_key = tool.rater_sheet(manifest, rater_id="ai", pulse="p")
+    human_sheet, human_key = tool.rater_sheet(manifest, rater_id="human-1", pulse="p")
+    keys = ai_key + human_key
+    main_ids = {row["item_id"] for row in manifest if not row["reserve"]}
+    assert {row["item_id"] for row in tool.unblind(ai_sheet, keys)} == main_ids
+    assert {row["item_id"] for row in tool.unblind(human_sheet, keys)} == main_ids
+    ai_map = {row["opaque_id"]: row["item_id"] for row in ai_key}
+    human_map = {row["opaque_id"]: row["item_id"] for row in human_key}
+    assert ai_map.keys() == human_map.keys() and ai_map != human_map
+    with pytest.raises(KeyError):
+        tool.unblind(ai_sheet, human_key)
+
+
+def test_decoy_link_shapes_flags_decoys_that_stand_out(tool):
+    audit = _pilot_audit(tool)
+    assert tool.decoy_link_shapes(audit) == ["commits"]
+    file_item = {
+        "audit_group": "V",
+        "where": "https://github.com/o/r/commits/HEAD/CLAUDE.md?until=2026-11-15",
+    }
+    assert tool.decoy_link_shapes([*audit, file_item]) == []
 
 
 # --- L-3: unsure is reported both ways -------------------------------------------
