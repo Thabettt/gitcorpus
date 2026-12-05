@@ -607,3 +607,127 @@ def test_detect_prs_falls_back_to_smaller_pages_without_losing_results():
     assert result.status == "ok"
     assert requested == [(100, None), (50, None)]
     assert any(hit.evidence.get("pr") == 7 for hit in result.hits)
+
+
+def test_detect_files_survives_multi_path_evidence():
+    # Known defect D-1: a relationship rule emits {"paths": [...]} and used to
+    # raise KeyError('path'), losing every channel of the repo.
+    from pathlib import Path
+
+    from detect.packs import load_pack_file
+
+    pack = load_pack_file(Path(__file__).resolve().parents[2] / "packs" / "2026-11-15.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/repos/octo/repo/git/trees/main":
+            return tree_response(["AGENTS.md", "SOUL.md", "IDENTITY.md", "CLAUDE.md"])
+        if request.url.path == "/repos/octo/repo/contents/.gitignore":
+            return httpx.Response(404, json={"message": "Not Found"})
+        if request.url.path.startswith("/repos/octo/repo/contents/"):
+            return httpx.Response(200, text="# notes\n")
+        raise AssertionError(request.url)
+
+    result = detect_files(make_deps(handler), "octo/repo", pack, ref="main", fast=True)
+    rule_ids = {hit.rule_id for hit in result.hits}
+    assert "openclaw.workspace-conjunction" in rule_ids
+    assert "claude.project" in rule_ids
+
+
+def test_detect_files_retries_a_stale_stored_branch_at_the_live_default():
+    # Known defect D-2: a renamed default branch made live repos "not found".
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/repos/octo/repo/git/trees/old":
+            return httpx.Response(404, json={"message": "Not Found"})
+        if path == "/repos/octo/repo":
+            return httpx.Response(200, json={"default_branch": "main"})
+        if path == "/repos/octo/repo/git/trees/main":
+            return httpx.Response(
+                200,
+                json={
+                    "sha": "tree123",
+                    "truncated": False,
+                    "tree": [{"path": "CLAUDE.md", "type": "blob"}],
+                },
+            )
+        if path == "/repos/octo/repo/contents/.gitignore":
+            assert request.url.params.get("ref") in (None, "main")
+            return httpx.Response(404, json={"message": "Not Found"})
+        if path.startswith("/repos/octo/repo/contents/"):
+            return httpx.Response(200, text="# x\n")
+        raise AssertionError(request.url)
+
+    result = detect_files(make_deps(handler), "octo/repo", PACK, ref="old")
+    assert result.status != "unavailable"
+    assert ("Claude Code", "CLAUDE.md") in {(h.agent, h.evidence["path"]) for h in result.hits}
+    # Known defect D-20: the scan records which tree it read.
+    assert result.stats["tree_sha"] == "tree123"
+    assert result.stats["tree_ref"] == "main"
+
+
+def test_history_records_the_head_commit_it_walked():
+    result = detect_history(make_deps(history_handler), "octo/repo", PACK, limit=100)
+    assert result["author"].stats["head_oid"] == "c1"
+
+
+def test_pr_evidence_records_whether_an_outside_fork_left_it():
+    # Known defect D-19: separate "the repo adopted X" from "someone used X here".
+    from detect.channels import _PR_METADATA_QUERY, _PR_QUERY
+
+    assert "isCrossRepository" in _PR_QUERY and "authorAssociation" in _PR_QUERY
+    assert "isCrossRepository" in _PR_METADATA_QUERY
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "repository": {
+                        "pullRequests": {
+                            "nodes": [
+                                {
+                                    "number": 9,
+                                    "headRefName": "cursor/x",
+                                    "bodyText": "",
+                                    "author": {"login": "someone"},
+                                    "isCrossRepository": True,
+                                    "authorAssociation": "CONTRIBUTOR",
+                                    "labels": {"nodes": []},
+                                    "comments": {"nodes": []},
+                                    "commits": {"nodes": []},
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+        )
+
+    result = detect_prs(make_deps(handler), "octo/repo", PACK, limit=100)
+    [branch] = [hit for hit in result.hits if hit.channel == "branch"]
+    assert branch.evidence["pr_cross_repository"] is True
+    assert branch.evidence["pr_author_association"] == "CONTRIBUTOR"
+
+
+def test_truncated_tree_keeps_its_snapshot_id():
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/repos/octo/repo/git/trees/main":
+            return httpx.Response(
+                200,
+                json={
+                    "sha": "big1",
+                    "truncated": True,
+                    "tree": [{"path": "a.txt", "type": "blob"}],
+                },
+            )
+        if path == "/repos/octo/repo/contents/CLAUDE.md":
+            return httpx.Response(200, text="# probed")  # a literal probe finds a file
+        if path.startswith("/repos/octo/repo/contents/"):
+            return httpx.Response(404, json={"message": "Not Found"})
+        raise AssertionError(request.url)
+
+    result = detect_files(make_deps(handler), "octo/repo", PACK, ref="main")
+    assert ("Claude Code", "CLAUDE.md") in {(h.agent, h.evidence.get("path")) for h in result.hits}
+    assert result.stats["tree_sha"] == "big1"
+    assert result.stats["tree_ref"] == "main"

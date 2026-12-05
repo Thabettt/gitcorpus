@@ -1104,6 +1104,16 @@ def match_pr_metadata(
     hits: list[Hit] = []
     for pr in prs:
         number = pr.get("number")
+        # Who opened the PR (known defect D-19): an outside fork's PR is someone
+        # using a tool on the repo, not necessarily the repo adopting it.
+        origin = {
+            key: pr[field]
+            for key, field in (
+                ("pr_cross_repository", "cross_repository"),
+                ("pr_author_association", "author_association"),
+            )
+            if pr.get(field) is not None
+        }
         head = str(pr.get("headRefName") or "")
         labels = [str(x) for x in pr.get("labels") or []]
         body = str(pr.get("body") or "")
@@ -1124,13 +1134,14 @@ def match_pr_metadata(
         else:
             branch_entries = [head] if head else []
         for hit in match_branches(pack, branch_entries, agents, forge=forge):
-            evidence = {"pr": number, "head": head, "match": hit.evidence["match"]}
+            evidence = {"pr": number, "head": head, "match": hit.evidence["match"], **origin}
             hits.append(replace(hit, evidence=evidence))
         for hit in match_labels(pack, labels, agents, forge=forge):
             evidence = {
                 "pr": number,
                 "label": hit.evidence["label"],
                 "match": hit.evidence["match"],
+                **origin,
             }
             hits.append(replace(hit, evidence=evidence))
         if pack.schema_version >= 2 and body:
@@ -1157,7 +1168,7 @@ def match_pr_metadata(
                 hit = hit_from_rule(
                     rule,
                     "pr_metadata",
-                    {"pr": number, "snippet": str(body_contains or body_regex)[:100]},
+                    {"pr": number, "snippet": str(body_contains or body_regex)[:100], **origin},
                     forge=forge,
                     role=rule.semantics.role or rule.channel,
                     observed_at=pr.get("createdAt"),

@@ -21,6 +21,7 @@ from detect.attribution import (
 )
 from detect.channels import ChannelResult
 from detect.content_attribution import CONTENT_CHANNEL, classify_agents_md
+from detect.gitignore import gitignore_candidates, gitignore_hits, raw_lines
 from detect.gitio import (
     CommitRecord,
     GitError,
@@ -116,7 +117,11 @@ def detect_files_local(
         path for path in paths if path.rsplit("/", 1)[-1] in pack.generic_weights
     )[:CONTENT_PROBE_LIMIT]
     probe_order = sorted(
-        {hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"}
+        {
+            str(hit.evidence["path"])
+            for hit in hits
+            if hit.evidence.get("source") == "tree" and hit.evidence.get("path")
+        }
     )[:CONTENT_PROBE_LIMIT]
     structured_paths: tuple[str, ...] = ()
     candidate_capped = False
@@ -146,22 +151,32 @@ def detect_files_local(
         contents = repo.read_blobs(requested)
     ignore_text = contents.get(".gitignore")
     if ignore_text:
-        ignored = tuple(
-            line.strip()
-            for line in ignore_text.splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        )
+        ignored = gitignore_candidates(ignore_text)  # known defect D-18
         if ignored:
+            legacy = frozenset(
+                (hit.rule_id, str(hit.evidence.get("path")))
+                for hit in match_files(
+                    pack, FilePresence("", raw_lines(ignored), False, "gitignore"), agents
+                )
+            )
             hits.extend(
-                match_files(
-                    pack,
-                    FilePresence("", frozenset(ignored), False, "gitignore"),
-                    agents,
+                gitignore_hits(
+                    match_files(
+                        pack,
+                        FilePresence("", frozenset(ignored), False, "gitignore"),
+                        agents,
+                    ),
+                    ignored,
+                    legacy,
                 )
             )
     hits = dedupe_hits(hits)
     probe_paths = sorted(
-        {hit.evidence["path"] for hit in hits if hit.evidence.get("source") == "tree"}
+        {
+            str(hit.evidence["path"])
+            for hit in hits
+            if hit.evidence.get("source") == "tree" and hit.evidence.get("path")
+        }
     )[:CONTENT_PROBE_LIMIT]
     for path in [*probe_paths, *generic_paths]:
         text = contents.get(path)
@@ -319,6 +334,8 @@ def detect_history_local(
     ai_oids &= commit_oids
     human_oids = commit_oids - ai_oids
     stats: dict[str, object] = {
+        # The walk starts at HEAD, so the first record is the commit walked from (D-20).
+        "head_oid": records[0].sha if records else None,
         "commits": len(commit_oids),
         "window_commits": len(records),
         "total_commits": None,
