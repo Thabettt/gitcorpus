@@ -577,17 +577,21 @@ def test_pool_exhaustion_aborts_detection_instead_of_writing_failed_repos(clean_
         )
 
 
+# A realistic reset (an hour ahead, as GitHub sends): a far-future reset makes the
+# pool pace each identity at its floor rate, ~1,000 s between dispatches, so any test
+# that needs a second lease on one identity would wait about 17 minutes.
+_RESET_EPOCH = int(time.time()) + 3600
 _GRAPHQL_HEADERS = {
     "x-ratelimit-resource": "graphql",
     "x-ratelimit-remaining": "4998",
-    "x-ratelimit-reset": "4102444800",
+    "x-ratelimit-reset": str(_RESET_EPOCH),
 }
 _RATE_LIMIT = {
     "cost": 1,
     "limit": 5000,
     "used": 2,
     "remaining": 4998,
-    "resetAt": "2100-01-01T00:00:00Z",
+    "resetAt": datetime.fromtimestamp(_RESET_EPOCH, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
 
 
@@ -602,7 +606,7 @@ def _pool_account_deps(engine, account: int, can_see=lambda name: True) -> Deps:
                 headers={
                     "x-ratelimit-resource": "core",
                     "x-ratelimit-remaining": "4999",
-                    "x-ratelimit-reset": "4102444800",
+                    "x-ratelimit-reset": str(_RESET_EPOCH),
                 },
             )
         body = json.loads(request.content)
@@ -1467,3 +1471,232 @@ def test_summary_contributions_reproduce_batch_summary():
 
     contributions = [_scan_contribution(scan) for scan in scans]
     assert _fold_summary(contributions, spec, pack, len(scans)) == _summary(scans, spec, pack)
+
+
+def test_summary_reports_review_only_and_any_ai_repos_beside_the_headline():
+    from detect.orchestrator import _fold_summary, _SummaryContribution
+
+    def contribution(*, has_signal: bool, review_only: bool) -> _SummaryContribution:
+        return _SummaryContribution(
+            unavailable=False,
+            has_signal=has_signal,
+            agent_counts={},
+            channel_counts={},
+            partials={},
+            ai_count=0,
+            human_count=0,
+            first_signal_at=None,
+            review_only=review_only,
+        )
+
+    contributions = [
+        contribution(has_signal=True, review_only=False),
+        contribution(has_signal=False, review_only=True),
+        contribution(has_signal=False, review_only=False),
+    ]
+    summary = _fold_summary(contributions, make_options(1), PACK, len(contributions))
+    assert summary["repos_with_signal"] == 1
+    assert summary["repos_review_only"] == 1
+    assert summary["repos_any_ai"] == 2
+
+
+def test_repo_document_keeps_non_agent_categories_out_of_agents():
+    from detect.attribution import Hit
+    from detect.orchestrator import _repo_document, _RepoScan, _scan_contribution
+
+    def config(family_id: str, name: str) -> Hit:
+        return Hit(
+            agent=name,
+            channel="file",
+            evidence={"path": "x"},
+            family_id=family_id,
+            family_name=name,
+            rule_id=f"{family_id}.file",
+            evidence_semantics="configuration",
+            is_current=True,
+            is_historical=False,
+            metric_eligibility={"repository_presence": True, "current_presence": True},
+        )
+
+    scan = _RepoScan(
+        repo_id=1,
+        full_name="octo/one",
+        stargazers=1,
+        hits=[config("serena", "Serena")],
+        results={},
+        pr_result=None,
+        history_stats={},
+    )
+    scan.document = _repo_document(scan, headline_families=frozenset({"claude"}))
+    assert scan.document["agents"] == []
+    assert scan.document["other_current_families"] == ["Serena"]
+    assert _scan_contribution(scan).has_signal is False
+
+
+def test_pack_headline_families_are_the_coding_agent_categories():
+    from pathlib import Path
+
+    from detect.packs import load_pack_file
+
+    root = Path(__file__).resolve().parents[2]
+    pack = load_pack_file(root / "packs" / "2026-12-01.json")
+    families = pack.headline_family_ids()
+    assert "claude-code" in families
+    assert "coderabbit" in families  # an active family; only its review evidence is excluded
+    assert "serena" not in families
+    assert "generic" not in families
+    assert all(pack.family(fid).category in {"active", "legacy-only"} for fid in families)
+
+
+def test_repo_document_records_the_snapshot_the_scan_read():
+    # Known defect D-20: pin file evidence to the tree and HEAD the scan saw.
+    from detect.channels import ChannelResult
+    from detect.orchestrator import _repo_document, _RepoScan
+
+    scan = _RepoScan(
+        repo_id=1,
+        full_name="octo/one",
+        stargazers=1,
+        hits=[],
+        results={"file": ChannelResult(stats={"tree_sha": "t1", "tree_ref": "main"})},
+        pr_result=None,
+        history_stats={"head_oid": "h1"},
+    )
+    document = _repo_document(scan)
+    assert document["snapshot"] == {"tree_sha": "t1", "tree_ref": "main", "head_oid": "h1"}
+
+
+def test_crashed_scans_are_classed_as_fatal(clean_db, monkeypatch):
+    # Known defect D-11: a scan that raises was "unavailable" with no failure class.
+    engine = clean_db()
+    source_id = seed_source_run(engine)
+    run_id = create_run(
+        engine,
+        {"kind": "detect", "source_run_id": source_id},
+        api_version="2022-11-28",
+        kind="detect",
+        source_run_id=source_id,
+    )
+
+    def crash(*_args, **_kwargs):
+        raise KeyError("path")
+
+    monkeypatch.setattr(orchestrator_module, "_scan_repo", crash)
+    deps = make_deps(engine, make_handler([], []))
+    payload = run_detection(deps, run_id, make_options(source_id), PACK, config=DetectConfig())
+    documents = [item.detection for item in payload.items]
+    assert documents and all(doc["failure_class"] == "fatal" for doc in documents)
+    assert all("KeyError" in doc["notes"][0] for doc in documents)
+
+
+def test_repo_document_counts_signal_commits_older_than_the_repo():
+    # Known defect D-19: imported history carries signals made before the repo
+    # existed; they are counted so analyses can drop them.
+    from datetime import UTC, datetime
+
+    from detect.attribution import Hit
+    from detect.orchestrator import _repo_document, _RepoScan
+
+    def trailer(oid: str) -> Hit:
+        return Hit(agent="Claude Code", channel="commit_trailer", evidence={"commit": oid})
+
+    scan = _RepoScan(
+        repo_id=1,
+        full_name="octo/one",
+        stargazers=1,
+        hits=[trailer("old"), trailer("new")],
+        results={},
+        pr_result=None,
+        history_stats={
+            "committed_at": {"old": "2017-02-15T00:00:00Z", "new": "2025-10-01T00:00:00Z"}
+        },
+        repo_created_at=datetime(2025, 9, 14, tzinfo=UTC),
+    )
+    document = _repo_document(scan)
+    assert document["signal_commits_before_repo_created"] == 1
+
+
+def test_imported_history_count_is_unknown_without_commit_dates():
+    # Honest missing values: no dates means "unknown", never 0.
+    from datetime import UTC, datetime
+
+    from detect.attribution import Hit
+    from detect.orchestrator import _repo_document, _RepoScan
+
+    scan = _RepoScan(
+        repo_id=1,
+        full_name="octo/one",
+        stargazers=1,
+        hits=[Hit(agent="Claude Code", channel="commit_trailer", evidence={"commit": "x"})],
+        results={},
+        pr_result=None,
+        history_stats={},
+        repo_created_at=datetime(2025, 9, 14, tzinfo=UTC),
+    )
+    assert _repo_document(scan)["signal_commits_before_repo_created"] is None
+
+
+def test_a_scan_carries_the_packs_coding_agent_families():
+    # The headline filter must reach real scans, not only direct projection calls.
+    from pathlib import Path as _Path
+
+    from detect.packs import load_pack_file
+
+    pack = load_pack_file(_Path(__file__).resolve().parents[2] / "packs" / "2026-12-01.json")
+    candidate = {
+        "repo_id": 1,
+        "full_name": "octo/one",
+        "default_branch": "main",
+        "stargazers": 1,
+        "repo_created_at": None,
+        "commit_count": None,
+        "pushed_at": None,
+        "archived": False,
+        "language": None,
+        "license_spdx": None,
+        "country_iso": None,
+        "geo_confidence": None,
+        "virtuals": {},
+    }
+    options = DetectOptions(
+        source_run_id=1, pack_version=pack.version, agents=None, channels=frozenset()
+    )
+    scan = orchestrator_module._scan_repo(None, pack, options, 1, None, candidate)
+    assert scan.headline_families == pack.headline_family_ids()
+    assert "serena" not in scan.headline_families
+
+
+def test_review_hits_are_not_counted_as_headline_hits():
+    from detect.attribution import Hit
+    from detect.orchestrator import _repo_document, _RepoScan, _scan_contribution
+
+    def hit(rule: str, semantics: str, channel: str) -> Hit:
+        return Hit(
+            agent="Codex",
+            channel=channel,
+            evidence={"pr": 1} if channel == "pr_metadata" else {"commit": "c1"},
+            family_id="codex",
+            family_name="Codex",
+            rule_id=rule,
+            evidence_semantics=semantics,
+            is_current=True,
+            is_historical=False,
+            metric_eligibility={"current_presence": True},
+        )
+
+    scan = _RepoScan(
+        repo_id=1,
+        full_name="octo/one",
+        stargazers=1,
+        hits=[
+            hit("codex.trailer", "authorship", "commit_trailer"),
+            hit("codex.review", "review_participation", "pr_metadata"),
+        ],
+        results={},
+        pr_result=None,
+        history_stats={},
+    )
+    scan.document = _repo_document(scan)
+    contribution = _scan_contribution(scan)
+    assert contribution.agent_counts == {"Codex": 1}
+    assert contribution.channel_counts == {"commit_trailer": 1}
