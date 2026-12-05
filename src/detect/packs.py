@@ -61,6 +61,9 @@ FAMILY_CATEGORIES = frozenset(
         "ambiguous",
     }
 )
+# Categories whose families count toward coding-agent adoption; every other
+# category is detected and stored but never counted ("count narrowly").
+HEADLINE_CATEGORIES = frozenset({"active", "legacy-only"})
 RULE_CHANNELS = frozenset(
     {
         "file",
@@ -359,6 +362,19 @@ class Pack:
 
     def family(self, family_id: str) -> Family | None:
         return next((family for family in self.families if family.id == family_id), None)
+
+    def headline_family_ids(self) -> frozenset[str] | None:
+        """Family ids that count toward coding-agent adoption ("count narrowly").
+
+        Adjacent, watch, excluded, pseudo, negative-control and ambiguous families
+        are detected and stored but never counted (decision ledger 14.5, 14.9).
+        ``None`` for schema-v1 packs, which have no categories.
+        """
+        if self.schema_version < 2:
+            return None
+        return frozenset(
+            family.id for family in self.families if family.category in HEADLINE_CATEGORIES
+        )
 
     def hidden_ref_namespaces(self) -> tuple[str, ...]:
         namespaces: set[str] = set()

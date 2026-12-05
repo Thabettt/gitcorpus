@@ -365,3 +365,91 @@ def test_write_bundle_omits_detections_without_source(tmp_path):
     run = {"filter_hash": "hash-b", "id": 10, "filter_spec": {}, "api_version": "2022-11-28"}
     executor._write_bundle(run, payload, str(tmp_path))
     assert not (tmp_path / "hash-b" / "10" / "detections.csv").exists()
+
+
+def test_code_version_names_the_checked_out_commit(monkeypatch):
+    # Roadmap R10: every run records which gitcorpus code produced it.
+    import shutil
+
+    if shutil.which("git") is None or not (executor._REPO_ROOT / ".git").exists():
+        pytest.skip("needs a git checkout")
+    monkeypatch.delenv("GITCORPUS_CODE_VERSION", raising=False)
+    executor.code_version.cache_clear()
+    version = executor.code_version()
+    assert len(version["commit"]) == 40
+    assert isinstance(version["dirty"], bool)
+
+
+def test_code_version_can_be_pinned_by_the_environment(monkeypatch):
+    monkeypatch.setenv("GITCORPUS_CODE_VERSION", "abc123")
+    executor.code_version.cache_clear()
+    assert executor.code_version() == {"commit": "abc123", "dirty": None}
+    executor.code_version.cache_clear()
+
+
+def test_write_bundle_and_summary_record_the_code_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITCORPUS_CODE_VERSION", "abc123")
+    executor.code_version.cache_clear()
+    payload = RunPayload(total_count=0, items=[])
+    run = {"filter_hash": "h", "id": 1, "filter_spec": {}, "api_version": "2022-11-28"}
+    executor._write_bundle(run, payload, str(tmp_path))
+    bundle = json.loads((tmp_path / "h" / "1" / "bundle.json").read_text(encoding="utf-8"))
+    assert bundle["code_version"] == {"commit": "abc123", "dirty": None}
+    assert executor._with_code_version({"repos_scanned": 1})["code_version"]["commit"] == "abc123"
+    assert executor._with_code_version(None) is None
+    executor.code_version.cache_clear()
+
+
+def test_code_version_counts_untracked_source_files_as_dirty(monkeypatch):
+    # A new, uncommitted module changes what runs; the version must not say clean.
+    import subprocess
+
+    def fake_run(args, **_kwargs):
+        if args[:2] == ["git", "rev-parse"]:
+            out = "a" * 40 + "\n"
+        else:
+            out = "" if "--untracked-files=no" in args else "?? src/detect/new_module.py\n"
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+
+    monkeypatch.delenv("GITCORPUS_CODE_VERSION", raising=False)
+    monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    executor.code_version.cache_clear()
+    assert executor.code_version() == {"commit": "a" * 40, "dirty": True}
+    executor.code_version.cache_clear()
+
+
+def test_code_version_is_taken_when_the_module_loads(monkeypatch):
+    # Taken at import (process start): a later change (here, of the pin) must not
+    # relabel the code a running server already reported.
+    import importlib
+
+    monkeypatch.setenv("GITCORPUS_CODE_VERSION", "at-import")
+    module = importlib.reload(executor)
+    try:
+        assert module._CODE_VERSION_AT_IMPORT == {"commit": "at-import", "dirty": None}
+        monkeypatch.setenv("GITCORPUS_CODE_VERSION", "changed-later")
+        assert module.code_version() == {"commit": "at-import", "dirty": None}
+    finally:
+        monkeypatch.delenv("GITCORPUS_CODE_VERSION", raising=False)
+        module.code_version.cache_clear()
+        importlib.reload(executor)
+
+
+def test_code_version_ignores_labelling_outputs(monkeypatch):
+    # Uncommitted labelling sheets under packs/validation are data, not code.
+    import subprocess
+
+    seen = {}
+
+    def fake_run(args, **_kwargs):
+        seen.setdefault("calls", []).append(args)
+        out = "a" * 40 if args[:2] == ["git", "rev-parse"] else ""
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+
+    monkeypatch.delenv("GITCORPUS_CODE_VERSION", raising=False)
+    monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    executor.code_version.cache_clear()
+    executor.code_version()
+    status_args = next(call for call in seen["calls"] if "status" in call)
+    assert ":(exclude)packs/validation" in status_args
+    executor.code_version.cache_clear()
