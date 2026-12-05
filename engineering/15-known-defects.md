@@ -110,7 +110,15 @@ The bundle's `detections.csv` is written once at run end; exports never serve it
 
 ### D-18 · `.gitignore` lines are matched as file paths, not parsed as gitignore (B, new 2026-12-05)
 
-**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): `detect/gitignore.py` parses the patterns in API and git mode and tags each hit with `line` and `gitignore_class` (`tests/unit/test_gitignore_lines.py`). Spellings the old path matcher missed (`/.cursor`, `.cursor`) are stored with `normalized_only` and held out of current presence, so the headline counts exactly what it counted before until labelling measures them. Which classes count is decided after labelling.
+**Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet). One function, `detect/gitignore.py:gitignore_evidence`, serves API and git mode and matches each `.gitignore` twice:
+- **as the old matcher did**, every non-comment line read as a path. Those (rule, line) pairs keep counting, so parsing alone never changes the headline;
+- **as parsed patterns**: a leading `/` or `**/` stripped, `x` and `x/` both tried, `x/*` read as the folder, `a/**/b` as `a/b`, `dir/*.lock` reduced to its folder, and `!x` read as the path it names. A pair found only here (`/.cursor`, `.cursor`, a negated tool file) is stored with `normalized_only` and held out of current presence until labelling measures it.
+
+Every hit carries its raw `line` and a `gitignore_class`: `folder`, `instruction_file`, `tool_artifact`, `negation` or `pattern` (a wildcard with no fixed path). Every line keeps its own hit, even when two lines name one path. A hit kept only through the old reading is marked `raw_line_match`.
+
+*Correction (5 Dec):* the first version of this fix ran the old matcher only on lines the parser accepted. That dropped `!` lines and wildcard lines, and rules the parsed form no longer matched (`.cursor/*` → `.cursor/` lost `cursor.project`). Replaying run #166's 10,517 stored `.gitignore` pairs, it lost 380 pairs in 320 repos, 3 of them headline repos, while this entry claimed nothing changed. The current version loses 0 pairs and counts 0 new ones. Of the counted hits, 178 are `negation` and 4 `pattern`. `tests/unit/test_gitignore_lines.py::test_parsing_alone_never_changes_what_counts` pins this on 30 real run #166 lines.
+
+Held-back hits get their own labelling stratum (L-7 below). Which classes count is decided after labelling.
 
 - **Where**: `detect/channels.py:265-279` passes each non-comment `.gitignore` line straight into `match_files` → `evaluate_file_rules`, as if it were a repository path.
 - **Evidence** (tested on pack `2026-11-15`):
@@ -210,6 +218,14 @@ Never run: there is no `packs/validation/` folder. The defects below would bite 
 **Status:** Fixed on branch `fix/measurement-and-labelling` ([PR #6](https://github.com/Thabettt/gitcorpus/pull/6), not merged yet): beacon-pulse seeds; rater sheets with ID and time columns; `agree --manifest` reports agreement per group, a population-weighted overall, the per-stratum screen (at most one disagreement, no single-source flip) and the decoy trigger; `score` breaks `.gitignore` strata down by line type; `audit` draws the engineered human audit (50 vague, 25 headline, 10 clear-cut, 15 decoys; `--sizes V=20,D=5` for the pilot) with dated links.
 
 Fixed default seed (`20261115`); no rater IDs, timestamps, κ or negative controls; one row per (repo, family) across all of a family's channels. Fix: a seed published after the protocol is frozen, rater and time columns, and an agreement report.
+
+
+### L-7 · Held-back evidence could never be labelled (new 2026-12-05)
+
+**Status:** Fixed on branch `fix/measurement-and-labelling` (PR #6, not merged yet). `draw` also reads `.gitignore` hits stored with `normalized_only` and puts them in their own stratum, `gitignore-held-out`, 20 items, split by line type. They never corroborate other evidence. `score` reports the stratum on its own line with gate `held-out`, and `apply` leaves rules alone for it. Its result decides whether those spellings start counting.
+
+- **Where**: `draw_candidates` selected only current-presence evidence, and D-18 holds parser-only finds out of current presence.
+- **Effect**: "held out until labelling measures them" could never resolve, so those spellings would stay uncounted for good.
 
 ## Exports
 

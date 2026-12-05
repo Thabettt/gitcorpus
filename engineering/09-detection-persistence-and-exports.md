@@ -101,11 +101,17 @@ Flattening (`_FLAT_EVIDENCE_KEYS`): `commit→commit_sha, path, source→path_so
 
 Corpus fields (`repo_id … country`), then `has_signal` (= non-empty `agents`), `unavailable`, `failure_class`, `adoption_level`, `commit_ratio`, `history_window_commits`, `history_eligible_commits`, `total_commits`, `history_coverage`, `history_complete`, `first_signal_at`, `agents` (pipe-joined), the lifecycle lists (`ever_observed`, `currently_configured`, `current_activity`, `historical_activity`, `authored_commits`, `review_participation`, `orchestration_only`, `legacy_markers`, `recovery_checkpoint`, `ambiguous_lineage`), and per-channel row counts computed in one grouped subquery: `evidence_rows`, `signal_rows` (non-bot, presence-eligible), `bot_rows`, `file_rows`, `content_rows`, `author_rows`, `branch_rows`, `label_rows`, `commit_trailer_rows`, `pr_metadata_rows`, `issue_rows`, `hidden_ref_rows`. Ordered by stars, like the page. On run #99 the export's 14,779 `has_signal` rows matched `result_summary.repos_with_signal` exactly.
 
-### The comparison ("integrated") schema (`INTEGRATED_CSV_HEADER`, 56 columns)
+### The comparison ("integrated") schema (`INTEGRATED_CSV_HEADER`, 59 columns)
 
 Built for the Compare stacks page and the offline integrated datasets (`integrated_datasets/corpus_integrated_*.csv`, `scripts/build_integrated_csv.py`): `full_name, owner_login, stack, primary_language, stars, commits, authored_commits, commit_ratio, country, country_iso, geo_confidence, income_group, agentic_present, commit_adoption, adoption_level, agents_md_marker, agents_md_only, agents_found, current_agents, configured_agents, primary_agent, agent_count, current_agent_count, configured_agent_count, channels_count, channels_fired, evidence_count, evidence_semantics, has_*_evidence ×5, has_agents_md, review_participation_count, orchestration_only_count, legacy_markers_count, recovery_checkpoint_count, ambiguous_lineage_count, historical_only_count, authored_commits_by_agent, first_signal_at, created_at, oldest_scanned_commit_at, repo_created_at, pushed_at, first_signal_month, first_signal_days_ago, repo_age_days, age_at_adoption_days, days_since_push, is_active_last_90d, history_coverage, history_complete, is_archived, license_spdx`.
 
 Derivations worth knowing (`_integrated_row_cells`):
+- The last three columns, added on branch `fix/measurement-and-labelling` (decision ledger 14.9), are `use_evidence_present`, `review_only` and `other_agents`:
+  - `use_evidence_present`: the repo is in the headline's lower bound (non-empty `use_evidence_families`);
+  - `review_only`: no coding-agent family, but an AI review agent;
+  - `other_agents`: adjacent, watch and other non-agent families, pipe-joined.
+
+  Each is blank when the document predates its field, as run #166 does. `scripts/build_integrated_csv.py` writes them the same way. `build_integrated_from_csvs.py` copies them only if its input CSV has them.
 - `commit_adoption = "agentic"` iff `adoption_level ∈ {experimental, limited, consistent, pervasive}`; `agentic_present` iff the document's `agents` is non-empty; `agents_md_only` = a `Generic` marker and no named agent.
 - `primary_agent` = the family with the most evidence rows in the repo, excluding `''`, `Generic`, `Rejected/noise`, ties broken by name; `authored_commits_by_agent` = JSON of `commit_trailer` row counts per family.
 - `income_group` from `serve/data/country_wealth.json` via `serve/countries.py`.
