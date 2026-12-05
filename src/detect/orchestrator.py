@@ -43,6 +43,8 @@ CHANNELS = DETECTION_CHANNELS
 _HISTORY_KEYS = ("author", "commit_trailer", "bot")
 _PR_KEYS = ("branch", "label", "pr_metadata")
 _BOT_CHANNEL = "bot"
+# Evidence semantics that show an agent was used, not only set up (decision ledger 14.9).
+_USE_SEMANTICS = frozenset({"activity", "authorship", "generated_code"})
 _FAILURE_NOTE_LIMIT = 300
 _CANCEL_POLL_SECONDS = 0.25
 
@@ -579,6 +581,7 @@ def _lifecycle_projection(
                 "ever_observed": False,
                 "current_presence": False,
                 "coding_presence": False,
+                "use_presence": False,
                 "currently_configured": False,
                 "current_activity": False,
                 "historical_activity": False,
@@ -600,6 +603,12 @@ def _lifecycle_projection(
         semantics = hit.evidence_semantics or "activity"
         group["coding_presence"] = bool(
             group["coding_presence"] or (hit_present and semantics != "review_participation")
+        )
+        # The headline's lower bound counts evidence of use only: commits, PRs,
+        # branches and the like, not configuration, orchestration or review
+        # (decision ledger 14.9).
+        group["use_presence"] = bool(
+            group["use_presence"] or (hit_present and semantics in _USE_SEMANTICS)
         )
         # Judge each configuration hit on its own currency (known defect D-4): a
         # legacy file must not become "currently configured" because some other
@@ -672,6 +681,11 @@ def _lifecycle_projection(
         for group in families
         if group["coding_presence"] and counted(group)
     )
+    use_names = sorted(
+        str(group["family_name"])
+        for group in families
+        if group["coding_presence"] and group["use_presence"] and counted(group)
+    )
     review_only = sorted(
         str(group["family_name"])
         for group in families
@@ -685,6 +699,7 @@ def _lifecycle_projection(
     return {
         "families": families,
         "current_families": current_names,
+        "use_evidence_families": use_names,
         "review_only_families": review_only,
         "other_current_families": other_current,
         "ever_observed": sorted(
@@ -796,6 +811,7 @@ def _repo_document(scan: _RepoScan, headline_families: frozenset[str] | None = N
             "historical_activity",
             "authored_commits",
             "review_participation",
+            "use_evidence_families",
             "review_only_families",
             "other_current_families",
             "orchestration_only",
@@ -821,6 +837,12 @@ class _SummaryContribution:
     lifecycle_counts: Mapping[str, int] = field(default_factory=dict)
     # No coding-agent family, but an AI review agent with current presence.
     review_only: bool = False
+    # A headline repo with evidence of use (the lower bound); None for documents
+    # written before the field existed, so old checkpoints stay readable.
+    use_evidence: bool | None = None
+    # No coding-agent family and no review agent, but an adjacent, watch or other
+    # non-agent family with current presence (Serena, SpecKit, ...).
+    other_only: bool = False
 
 
 def _facets(hits: list[Hit]) -> list[tuple[str, str]]:
@@ -874,9 +896,11 @@ def _scan_contribution(scan: _RepoScan) -> _SummaryContribution:
         )
         if value is not None
     }
+    has_signal = bool(set(document["agents"]) - {GENERIC_AGENT})
+    review_only = bool(not has_signal and document.get("review_only_families"))
     return _SummaryContribution(
         unavailable=bool(document["unavailable"]),
-        has_signal=bool(set(document["agents"]) - {GENERIC_AGENT}),
+        has_signal=has_signal,
         agent_counts=agent_counts,
         channel_counts=channel_counts,
         partials=partials,
@@ -884,8 +908,14 @@ def _scan_contribution(scan: _RepoScan) -> _SummaryContribution:
         human_count=len(human),
         first_signal_at=document["first_signal_at"],
         lifecycle_counts=lifecycle_counts,
-        review_only=bool(
-            not (set(document["agents"]) - {GENERIC_AGENT}) and document.get("review_only_families")
+        review_only=review_only,
+        use_evidence=(
+            None
+            if "use_evidence_families" not in document
+            else bool(document["use_evidence_families"])
+        ),
+        other_only=bool(
+            not has_signal and not review_only and document.get("other_current_families")
         ),
     )
 
@@ -899,6 +929,11 @@ def _fold_summary(
     firsts: list[str] = []
     repos_with_signal = 0
     repos_review_only = 0
+    repos_use_evidence = 0
+    repos_no_use_evidence = 0
+    repos_use_unknown = 0
+    repos_other_only = 0
+    lower_bound_known = False
     unavailable = 0
     ai_total = 0
     human_total = 0
@@ -906,10 +941,20 @@ def _fold_summary(
     for contribution in contributions:
         if contribution.unavailable:
             unavailable += 1
+        if contribution.use_evidence is not None:
+            lower_bound_known = True
         if contribution.has_signal:
             repos_with_signal += 1
+            if contribution.use_evidence is None:
+                repos_use_unknown += 1
+            elif contribution.use_evidence:
+                repos_use_evidence += 1
+            else:
+                repos_no_use_evidence += 1
         elif contribution.review_only:
             repos_review_only += 1
+        elif contribution.other_only:
+            repos_other_only += 1
         for agent, count in contribution.agent_counts.items():
             agent_counts[agent] = agent_counts.get(agent, 0) + count
         for channel, count in contribution.channel_counts.items():
@@ -930,6 +975,8 @@ def _fold_summary(
         # Reported beside it: AI code review only, and the broad union of both.
         "repos_review_only": repos_review_only,
         "repos_any_ai": repos_with_signal + repos_review_only,
+        # Adjacent, watch and other non-agent families only: kept visible, never counted.
+        "repos_other_only": repos_other_only,
         "repos_unavailable": unavailable,
         "agents": dict(sorted(agent_counts.items())),
         "channels": dict(sorted(channel_counts.items())),
@@ -941,6 +988,15 @@ def _fold_summary(
         "first_signal_at": min(firsts, key=_instant) if firsts else None,
         "partial_channels": partials,
     }
+    if lower_bound_known:
+        # The headline as two bounds (decision ledger 14.9): repos_with_signal is
+        # the upper bound (configured now or used), this is the lower (evidence of use).
+        summary["repos_with_use_evidence"] = repos_use_evidence
+        summary["repos_without_use_evidence"] = repos_no_use_evidence
+        if repos_use_unknown:
+            # Signal repos folded from documents written before the field existed (a
+            # resumed run): neither "with" nor "without", so the bounds stay honest.
+            summary["repos_use_evidence_unknown"] = repos_use_unknown
     if lifecycle_counts:
         summary["lifecycle"] = dict(sorted(lifecycle_counts.items()))
     if spec.scan_mode == SCAN_MODE_FAST:

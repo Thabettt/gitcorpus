@@ -1531,6 +1531,8 @@ def test_repo_document_keeps_non_agent_categories_out_of_agents():
     assert scan.document["agents"] == []
     assert scan.document["other_current_families"] == ["Serena"]
     assert _scan_contribution(scan).has_signal is False
+    # Adjacent-only repos get their own summary line instead of vanishing.
+    assert _scan_contribution(scan).other_only is True
 
 
 def test_pack_headline_families_are_the_coding_agent_categories():
@@ -1700,3 +1702,172 @@ def test_review_hits_are_not_counted_as_headline_hits():
     contribution = _scan_contribution(scan)
     assert contribution.agent_counts == {"Codex": 1}
     assert contribution.channel_counts == {"commit_trailer": 1}
+
+
+def test_summary_reports_both_headline_bounds():
+    from detect.orchestrator import _fold_summary, _SummaryContribution
+
+    def contribution(*, has_signal, use_evidence, review_only=False) -> _SummaryContribution:
+        return _SummaryContribution(
+            unavailable=False,
+            has_signal=has_signal,
+            agent_counts={},
+            channel_counts={},
+            partials={},
+            ai_count=0,
+            human_count=0,
+            first_signal_at=None,
+            review_only=review_only,
+            use_evidence=use_evidence,
+        )
+
+    contributions = [
+        contribution(has_signal=True, use_evidence=True),
+        contribution(has_signal=True, use_evidence=False),
+        contribution(has_signal=False, use_evidence=False, review_only=True),
+        contribution(has_signal=False, use_evidence=False),
+    ]
+    summary = _fold_summary(contributions, make_options(1), PACK, len(contributions))
+    # Upper bound: configured now or used; lower bound: evidence of use.
+    assert summary["repos_with_signal"] == 2
+    assert summary["repos_with_use_evidence"] == 1
+    assert summary["repos_without_use_evidence"] == 1
+
+
+def test_summary_omits_the_lower_bound_when_no_document_carries_it():
+    from detect.orchestrator import _fold_summary, _SummaryContribution
+
+    legacy = _SummaryContribution(
+        unavailable=False,
+        has_signal=True,
+        agent_counts={},
+        channel_counts={},
+        partials={},
+        ai_count=0,
+        human_count=0,
+        first_signal_at=None,
+    )
+    summary = _fold_summary([legacy], make_options(1), PACK, 1)
+    assert "repos_with_use_evidence" not in summary
+    assert "repos_without_use_evidence" not in summary
+
+
+def test_scan_contribution_reads_use_evidence_from_the_document():
+    from detect.orchestrator import _RepoScan, _scan_contribution
+
+    def scan(document_extra) -> _RepoScan:
+        return _RepoScan(
+            repo_id=1,
+            full_name="octo/one",
+            stargazers=1,
+            hits=[],
+            results={},
+            pr_result=None,
+            history_stats={},
+            document={
+                "agents": ["Claude"],
+                "unavailable": False,
+                "first_signal_at": None,
+                **document_extra,
+            },
+        )
+
+    assert _scan_contribution(scan({"use_evidence_families": ["Claude"]})).use_evidence is True
+    assert _scan_contribution(scan({"use_evidence_families": []})).use_evidence is False
+    # Documents from before the field existed leave the lower bound unknown.
+    assert _scan_contribution(scan({})).use_evidence is None
+
+
+def test_repo_document_carries_the_use_evidence_list():
+    # The lower bound reads this list; if it went missing the summary would silently
+    # drop the bound, so the document must always carry it.
+    from detect.attribution import Hit
+    from detect.orchestrator import _repo_document, _RepoScan, _scan_contribution
+
+    def hit(semantics: str, channel: str, rule: str) -> Hit:
+        return Hit(
+            agent="Claude",
+            channel=channel,
+            evidence={"path": "CLAUDE.md"} if channel == "file" else {"commit": "c1"},
+            family_id="claude",
+            family_name="Claude",
+            rule_id=rule,
+            evidence_semantics=semantics,
+            is_current=True,
+            is_historical=False,
+            metric_eligibility={"repository_presence": True, "current_presence": True},
+        )
+
+    def scan(*hits: Hit) -> _RepoScan:
+        built = _RepoScan(
+            repo_id=1,
+            full_name="octo/one",
+            stargazers=1,
+            hits=list(hits),
+            results={},
+            pr_result=None,
+            history_stats={},
+        )
+        built.document = _repo_document(built, headline_families=frozenset({"claude"}))
+        return built
+
+    configured = scan(hit("configuration", "file", "claude.file"))
+    assert configured.document["use_evidence_families"] == []
+    assert _scan_contribution(configured).use_evidence is False
+    used = scan(
+        hit("configuration", "file", "claude.file"),
+        hit("authorship", "commit_trailer", "claude.trailer"),
+    )
+    assert used.document["use_evidence_families"] == ["Claude"]
+    assert _scan_contribution(used).use_evidence is True
+
+
+def test_summary_counts_unknown_lower_bound_repos_apart():
+    # A resumed git-mode run can fold checkpoints from before the field existed;
+    # those repos are neither "with" nor "without" use evidence.
+    from detect.orchestrator import _fold_summary, _SummaryContribution
+
+    def contribution(use_evidence) -> _SummaryContribution:
+        return _SummaryContribution(
+            unavailable=False,
+            has_signal=True,
+            agent_counts={},
+            channel_counts={},
+            partials={},
+            ai_count=0,
+            human_count=0,
+            first_signal_at=None,
+            use_evidence=use_evidence,
+        )
+
+    contributions = [contribution(True), contribution(False), contribution(None)]
+    summary = _fold_summary(contributions, make_options(1), PACK, len(contributions))
+    assert summary["repos_with_signal"] == 3
+    assert summary["repos_with_use_evidence"] == 1
+    assert summary["repos_without_use_evidence"] == 1
+    assert summary["repos_use_evidence_unknown"] == 1
+
+
+def test_summary_reports_adjacent_only_repos():
+    from detect.orchestrator import _fold_summary, _SummaryContribution
+
+    def contribution(*, has_signal: bool, other_only: bool) -> _SummaryContribution:
+        return _SummaryContribution(
+            unavailable=False,
+            has_signal=has_signal,
+            agent_counts={},
+            channel_counts={},
+            partials={},
+            ai_count=0,
+            human_count=0,
+            first_signal_at=None,
+            other_only=other_only,
+        )
+
+    contributions = [
+        contribution(has_signal=True, other_only=False),
+        contribution(has_signal=False, other_only=True),
+        contribution(has_signal=False, other_only=False),
+    ]
+    summary = _fold_summary(contributions, make_options(1), PACK, len(contributions))
+    assert summary["repos_other_only"] == 1
