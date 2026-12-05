@@ -270,6 +270,7 @@ def test_execute_run_done_snapshots_rows_and_writes_bundle(db: Engine, tmp_path)
         "filter_hash",
         "run_id",
         "ran_at",
+        "code_version",  # roadmap R10: which gitcorpus commit produced the bundle
         "api_version",
         "total_count",
         "fetched",
