@@ -305,3 +305,21 @@ class PointsLedger:
                 phase: {"points": points, "responses": self._responses[phase]}
                 for phase, points in sorted(self._points.items())
             }
+
+
+def sender_fingerprint(response: httpx.Response, fallback: str) -> str:
+    """Fingerprint of the token that sent ``response``'s request.
+
+    With a token pool the hook's own token is not necessarily the one that
+    made the request, so read it from the request's Authorization header.
+    """
+    from lib.gh_client import token_fingerprint
+
+    try:
+        request = response.request
+    except RuntimeError:
+        return fallback
+    value = request.headers.get("Authorization", "")
+    if not value.startswith("Bearer "):
+        return fallback
+    return token_fingerprint(value.removeprefix("Bearer "))

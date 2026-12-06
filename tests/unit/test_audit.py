@@ -288,3 +288,39 @@ def test_points_ledger_sums_cost_per_phase_and_skips_bodies_without_telemetry():
         "discovery": {"points": 1, "responses": 1},
         "hydration": {"points": 3, "responses": 2},
     }
+
+
+def test_sender_fingerprint_reads_bearer_header():
+    from lib.audit import sender_fingerprint
+    from lib.gh_client import token_fingerprint
+
+    request = httpx.Request(
+        "GET", "https://api.github.com/user", headers={"Authorization": "Bearer token-b"}
+    )
+    response = httpx.Response(200, request=request)
+    assert sender_fingerprint(response, "aaa") == token_fingerprint("token-b")
+
+
+def test_sender_fingerprint_falls_back_without_request():
+    from lib.audit import sender_fingerprint
+
+    assert sender_fingerprint(httpx.Response(200), "aaa") == "aaa"
+
+
+def test_runner_audit_hook_uses_sender_fingerprint():
+    from discover.pipeline import Deps
+    from lib.gh_client import token_fingerprint
+    from serve.runner import _audit_hook
+
+    records = []
+
+    class _Buffer:
+        def add(self, record):
+            records.append(record)
+
+    deps = Deps(client=None, engine=None, token_fp="aaa", audit_buffer=_Buffer())
+    request = httpx.Request(
+        "GET", "https://api.github.com/user", headers={"Authorization": "Bearer token-b"}
+    )
+    _audit_hook(deps)(httpx.Response(200, request=request), 5.0)
+    assert records and records[0].token_fp == token_fingerprint("token-b")

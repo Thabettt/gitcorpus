@@ -78,7 +78,7 @@ def _audit_hook(deps: Deps) -> Callable[[httpx.Response, float], None]:
         record = audit.record_from_response(
             _request_params(response),
             response,
-            token_fp=deps.token_fp,
+            token_fp=audit.sender_fingerprint(response, deps.token_fp),
             latency_ms=latency_ms,
         )
         if deps.audit_buffer is not None:
@@ -127,7 +127,7 @@ def _graphql_audit_hook(
         record = audit.record_from_response(
             params,
             response,
-            token_fp=deps.token_fp,
+            token_fp=audit.sender_fingerprint(response, deps.token_fp),
             latency_ms=latency_ms,
             body=body,
             total_count=_graphql_total_count(body),
