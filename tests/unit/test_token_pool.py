@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from discover.pipeline import Deps
+from lib.credentials import CredentialSource
 from lib.token_pool import (
     DETECTION_POLICY,
     SingleCredential,
@@ -180,6 +181,7 @@ def test_401_disables_one_slot_and_others_keep_serving():
 def test_single_credential_yields_same_deps_and_ignores_observe():
     deps = _deps(0)
     source = SingleCredential(deps)
+    assert isinstance(source, CredentialSource)
     try:
         with source.lease(cost=(0.0, 1.0)) as first, source.lease(cost=(1.0, 0.0)) as second:
             assert first is deps and second is deps
