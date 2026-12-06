@@ -797,3 +797,23 @@ def test_run_detail_compare_form_needs_no_previous_same_hash_run(clean: Engine, 
 
     assert f'href="/runs/{run_id}/diff"' in html
     assert 'id="compare-against"' not in html
+
+
+def test_run_page_shows_token_mode(clean: Engine, tmp_path):
+    run_id = seed_run(clean, tmp_path)
+    client = make_client(clean, tmp_path)
+    assert "tokens single" in client.get(f"/runs/{run_id}").text
+    summary = {
+        "token_pool": {
+            "mode": "pool4",
+            "accounts": [{"fingerprint": f"fp{index}aaaaaaaa"} for index in range(4)],
+        }
+    }
+    with clean.begin() as connection:
+        connection.execute(
+            text("UPDATE runs SET result_summary = CAST(:s AS jsonb) WHERE id = :id"),
+            {"s": json.dumps(summary), "id": run_id},
+        )
+    html = client.get(f"/runs/{run_id}").text
+    assert "tokens four-account pool" in html
+    assert all(f"fp{index}aaaaaaaa" in html for index in range(4))

@@ -89,8 +89,13 @@
       </div>
       <div class="summary-rail-block">
         <div class="action-row">
-          <button class="button primary" type="submit" name="action" value="find">Run search (live)</button>
+          {%- set pool_blocked = token_mode == "pool4" and not pool4_ready %}
+          <button class="button primary" type="submit" name="action" value="find"{% if pool_blocked %} disabled{% endif %}>Run search (live)</button>
           <p class="muted">Finds matching repos now, saves their details, applies file and country rules, and freezes the results. Uses your GitHub allowance; can take minutes.</p>
+          <p class="muted" id="find-token-mode">{% if token_mode == "pool4" %}Uses the four-account pool{% else %}Uses one token{% endif %} · <a href="/settings">change in Settings</a></p>
+          {%- if pool_blocked %}
+          <p class="flag warn" role="status">Four-account mode is selected, but exactly four tokens are required before a search can start.</p>
+          {%- endif %}
         </div>
         <div class="action-row">
           {{ text_field("name", "Filter name (Save to library)") }}
