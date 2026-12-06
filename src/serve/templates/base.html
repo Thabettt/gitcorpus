@@ -15,6 +15,9 @@
     if (stored === "light" || stored === "dark") {
       document.documentElement.setAttribute("data-theme", stored);
     }
+    if (window.localStorage.getItem("gc-style") === "classic") {
+      document.documentElement.setAttribute("data-style", "classic");
+    }
   } catch (error) {
     document.documentElement.removeAttribute("data-theme");
   }

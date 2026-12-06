@@ -518,3 +518,19 @@ def test_deprecated_env_alias_is_named_on_settings_page(clean, tmp_path, monkeyp
     body = client.get("/settings").text
     assert "locked by <code>GITCORPUS_DETECT_TOKEN_MODE</code>" in body
     assert "deprecated" in body
+
+
+def test_settings_page_offers_the_look_toggle(clean, tmp_path):
+    client = make_client(clean, redis_ping=fakeredis.FakeRedis().ping, runs_root=tmp_path)
+    body = client.get("/settings").text
+    assert 'id="ui-style-section"' in body
+    assert 'name="ui_style" value="refined"' in body
+    assert 'name="ui_style" value="classic"' in body
+    assert body.index('id="ui-style-section"') < body.index('<form'), "not submitted with limits"
+
+
+def test_every_page_applies_a_saved_look_before_drawing(clean, tmp_path):
+    client = make_client(clean, redis_ping=fakeredis.FakeRedis().ping, runs_root=tmp_path)
+    head = client.get("/settings").text.split("<body>", 1)[0]
+    assert 'localStorage.getItem("gc-style")' in head
+    assert 'setAttribute("data-style", "classic")' in head
