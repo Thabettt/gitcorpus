@@ -81,6 +81,9 @@ _RETRYABLE_ACTIONS = frozenset({Action.RETRY_AFTER, Action.WAIT_RESET, Action.BA
 _BODY_FALLBACK_CHARS = 300
 _CANCEL_SLEEP_CHUNK = 1.0
 _SECONDARY_PAUSE_CAP = 480.0
+_CONNECT_RETRIES = 8
+_CONNECT_BACKOFF_BASE = 5.0
+_CONNECT_BACKOFF_CAP = 60.0
 _SECONDARY_PAUSE_JITTER = 30.0
 _DENIAL_JITTER = 1.0
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -222,6 +225,7 @@ def request_with_retry(
         raise ValueError("token_id is required when a limiter is configured")
     limiter_key = token_id or ""
     refused: set[str] = set()
+    connect_failures = 0
     denials = 0
     attempt = 0
     redirects = 0
@@ -260,6 +264,20 @@ def request_with_retry(
                 if limiter is not None:
                     limiter.release(resource, limiter_key)
                 _release(lease)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            # The connection never opened, so nothing reached GitHub and a retry
+            # cannot duplicate anything. Wait out a network drop for a few minutes
+            # instead of failing a long run on a blip.
+            if max_attempts <= 1 or connect_failures >= _CONNECT_RETRIES:
+                raise
+            wait = min(_CONNECT_BACKOFF_CAP, _CONNECT_BACKOFF_BASE * 2**connect_failures)
+            if jitter is not None:
+                wait += jitter()
+            connect_failures += 1
+            if limiter is not None and limiter.deadline is not None:
+                limiter.deadline.bound_wait(wait)
+            _sleep_with_cancellation(wait, sleep)
+            continue
         except httpx.TransportError:
             extra = {} if jitter is None else {"jitter": jitter}
             decision = classify_transport(attempt, **extra)
