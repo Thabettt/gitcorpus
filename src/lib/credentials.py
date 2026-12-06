@@ -17,6 +17,19 @@ import httpx
 if TYPE_CHECKING:
     from discover.pipeline import Deps
 
+
+class TokenPoolConfigurationError(ValueError):
+    pass
+
+
+class TokenPoolExhausted(RuntimeError):
+    """No configured identity can safely serve another request."""
+
+
+class TokenPoolRetryExhausted(RuntimeError):
+    """A unit of work has already tried every currently usable identity."""
+
+
 # (core points, graphql points) one request is expected to spend.
 Cost = tuple[float, float]
 

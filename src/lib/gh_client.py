@@ -7,6 +7,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from lib import cancellation
+from lib.credentials import CredentialSource, TokenPoolRetryExhausted
 from limiter import secondary
 from limiter.buckets import BucketLimiter
 from limiter.classifier import Action, classify, classify_transport
@@ -191,7 +192,7 @@ def _error_fields(response: httpx.Response) -> tuple[str | None, str]:
 
 
 def request_with_retry(
-    client: httpx.Client,
+    client: httpx.Client | CredentialSource,
     method: str,
     url: str,
     *,
@@ -214,18 +215,27 @@ def request_with_retry(
         request_kwargs["json"] = json_body
     if extra_headers is not None:
         request_kwargs["headers"] = dict(extra_headers)
-    if limiter is not None and token_id is None:
+    # A CredentialSource (the token pool) lends a token per attempt; a plain
+    # client is one fixed token, as before.
+    pooled = isinstance(client, CredentialSource)
+    if limiter is not None and token_id is None and not pooled:
         raise ValueError("token_id is required when a limiter is configured")
     limiter_key = token_id or ""
+    refused: set[str] = set()
     denials = 0
     attempt = 0
     redirects = 0
     current_url = url
     while True:
         resource = resource_for_url(current_url)
+        lease = None
+        active_client = client
+        if pooled:
+            lease, active_client, limiter_key = _lease(client, resource, refused)
         if limiter is not None:
             acquired = limiter.acquire(resource, limiter_key, now=now())
             if not acquired.allowed:
+                _release(lease)
                 denials += 1
                 if denials >= max_attempts:
                     raise ThrottledError(acquired.retry_after or 0.0)
@@ -241,14 +251,15 @@ def request_with_retry(
             started = now()
             try:
                 if auth:
-                    response = client.request(method, current_url, **request_kwargs)
+                    response = active_client.request(method, current_url, **request_kwargs)
                 else:
-                    request = client.build_request(method, current_url, **request_kwargs)
+                    request = active_client.build_request(method, current_url, **request_kwargs)
                     request.headers.pop("Authorization", None)
-                    response = client.send(request)
+                    response = active_client.send(request)
             finally:
                 if limiter is not None:
                     limiter.release(resource, limiter_key)
+                _release(lease)
         except httpx.TransportError:
             extra = {} if jitter is None else {"jitter": jitter}
             decision = classify_transport(attempt, **extra)
@@ -263,6 +274,8 @@ def request_with_retry(
         latency_ms = (now() - started) * 1000.0
         if on_response is not None:
             on_response(response, latency_ms)
+        if pooled:
+            client.observe(limiter_key, response, "request")
         if limiter is not None:
             limiter.update_from_headers(resource, limiter_key, response.headers, now=now())
         if method.upper() in {"GET", "HEAD"} and response.status_code in _REDIRECT_STATUSES:
@@ -314,6 +327,11 @@ def request_with_retry(
             if attempt >= max_attempts:
                 return response
             wait = decision.sleep_seconds or 0.0
+            if pooled and _is_rate_limited(response.status_code, decision.reason, message):
+                # The pool has cooled this token down; the next attempt leases
+                # another one and the pool does any waiting.
+                refused.add(limiter_key)
+                continue
             if response.status_code in (403, 429):
                 streak = secondary.hit(now())
                 wait = min(_SECONDARY_PAUSE_CAP, wait * 2 ** (streak - 1)) + (
@@ -326,3 +344,26 @@ def request_with_retry(
             _sleep_with_cancellation(wait, sleep)
             continue
         return response
+
+
+def _lease(source: CredentialSource, resource: str, refused: set[str]):
+    cost = (0.0, 1.0) if resource == "graphql" else (1.0, 0.0)
+    try:
+        lease = source.lease(cost=cost, exclude=frozenset(refused))
+    except TokenPoolRetryExhausted:
+        # Every token has refused this request: wait on the pool for any of them.
+        refused.clear()
+        lease = source.lease(cost=cost)
+    deps = lease.__enter__()
+    return lease, deps.client, deps.token_fp
+
+
+def _release(lease) -> None:
+    if lease is not None:
+        lease.__exit__(None, None, None)
+
+
+def _is_rate_limited(status: int, reason: str, message: str | None) -> bool:
+    if status == 429 or reason in ("retry-after", "rate limit reset"):
+        return True
+    return status == 403 and "rate limit" in (message or "").casefold()
