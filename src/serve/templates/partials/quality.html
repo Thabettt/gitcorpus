@@ -1,10 +1,14 @@
 <section id="quality-panel" class="panel quality-{{ badge }}">
-  <h2>Data quality: {{ badge }}</h2>
+  <div class="panel-head">
+    <h2>Data quality</h2>
+    <span class="pill {{ 'done' if badge == 'ok' else ('partial' if badge == 'warn' else 'failed') }}">{{ badge }}</span>
+  </div>
   <ul class="quality-checks">
     {% for check in checks %}
     <li class="check-{{ check.status }}">
-      <strong>{{ check.sentence }}</strong>
-      {%- if check.status != 'ok' %} <span class="muted">— {{ 'needs attention' if check.status == 'warn' else 'failed' }}</span>{% endif %}
+      <span class="check-dot" aria-hidden="true"></span>
+      <span class="check-text">{{ check.sentence }}</span>
+      <span class="check-state">{{ 'ok' if check.status == 'ok' else ('needs attention' if check.status == 'warn' else 'failed') }}</span>
     </li>
     {% endfor %}
   </ul>

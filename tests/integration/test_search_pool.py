@@ -176,3 +176,34 @@ def test_pool_preflight_duplicate_account_fails_before_search(clean: Engine):
             client_factory=same_login,
         )
     assert "/search/repositories" not in sent
+
+
+def test_live_pool_stats_are_written_while_running(clean: Engine):
+    import json as _json
+
+    from serve.executor import create_run
+    from serve.search_credentials import start_pool_stats_writer
+
+    run_id = create_run(
+        clean, {"gitcorpus_filter": 1, "q": "language:go"}, api_version="2022-11-28"
+    )
+    with clean.begin() as connection:
+        connection.execute(
+            text("UPDATE runs SET status = 'running' WHERE id = :id"), {"id": run_id}
+        )
+    _deps, pool = _pooled_deps(clean)
+    stop = start_pool_stats_writer(clean, run_id, pool, interval=0.05)
+    try:
+        import time as _time
+
+        _time.sleep(0.3)
+    finally:
+        stop()
+        pool.close()
+    with clean.connect() as connection:
+        stored = connection.scalar(
+            text("SELECT result_summary FROM runs WHERE id = :id"), {"id": run_id}
+        )
+    stored = stored if isinstance(stored, dict) else _json.loads(stored)
+    assert stored["token_pool"]["mode"] == "pool4"
+    assert len(stored["token_pool"]["accounts"]) == 4

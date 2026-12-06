@@ -411,13 +411,18 @@ def create_app(
             def runner(run_id: int, filter_spec: dict) -> RunPayload:
                 from serve.filter_spec import parse_filter_spec
                 from serve.runner import run_filter, runner_config_from
-                from serve.search_credentials import build_search_deps
+                from serve.search_credentials import build_search_deps, start_pool_stats_writer
                 from store.settings import load_run_settings
 
                 settings = load_run_settings(background_engine_for())
                 deps, pool = build_search_deps(background_engine_for(), settings)
                 config = runner_config_from(settings)
                 config.pool = pool
+                stop_stats = (
+                    start_pool_stats_writer(background_engine_for(), run_id, pool)
+                    if pool is not None
+                    else None
+                )
                 try:
                     return run_filter(
                         deps,
@@ -426,6 +431,8 @@ def create_app(
                         run_id=run_id,
                     )
                 finally:
+                    if stop_stats is not None:
+                        stop_stats()
                     deps.client.close()
 
             return runner

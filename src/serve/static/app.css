@@ -4502,3 +4502,95 @@ kbd {
     margin-left: 0;
   }
 }
+
+/* Per-token strip on a pooled search (same ruled strip as "What happened") */
+#run-status > h2.run-subhead {
+  font-size: 1.05rem;
+  margin: 0.9rem 0 0.5rem;
+}
+.token-state {
+  color: var(--gc-ok);
+  font-size: 0.74rem;
+  margin-left: 0.35rem;
+}
+.token-cell.is-cooling .token-state { color: var(--gc-warn); }
+.token-cell.is-down .token-state { color: var(--gc-down); }
+.token-meter {
+  background: color-mix(in srgb, var(--gc-border-strong) 45%, transparent);
+  border-radius: 2px;
+  display: block;
+  height: 4px;
+  margin: 0.15rem 0 0.2rem;
+  overflow: hidden;
+}
+.token-meter > span {
+  background: var(--gc-accent);
+  display: block;
+  height: 100%;
+}
+.token-meter.low > span { background: var(--gc-warn); }
+
+/* ── Run page: actions, data quality, results (matches the run header) ── */
+#run-actions { display: flex; flex-direction: column; gap: 1rem; }
+.action-group + .action-group { border-top: 1px solid var(--gc-border); padding-top: 1rem; }
+#run-actions .action-group-title {
+  color: var(--gc-heading);
+  font-size: 1rem;
+  font-weight: 650;
+  margin: 0 0 0.6rem;
+}
+.action-row-buttons { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.action-row-buttons form { margin: 0; }
+.compare-inline { align-items: center; display: flex; gap: 0.4rem; }
+.compare-inline .field-input { max-width: 16rem; min-height: 2.25rem; padding: 0.3rem 0.55rem; }
+.action-hint { color: var(--gc-muted); font-size: 0.82rem; margin: 0.55rem 0 0; }
+.action-foot { font-size: 0.85rem; margin: 0; }
+
+#quality-panel .panel-head { align-items: center; margin-bottom: 0.5rem; }
+#quality-panel .panel-head h2 { font-size: 1.25rem; margin: 0; }
+.quality-checks li {
+  align-items: baseline;
+  color: var(--gc-text);
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: 0.55rem 1fr auto;
+}
+.check-dot {
+  align-self: center;
+  background: var(--gc-ok);
+  border-radius: 50%;
+  height: 0.5rem;
+  width: 0.5rem;
+}
+.check-warn .check-dot { background: var(--gc-warn); }
+.check-fail .check-dot { background: var(--gc-down); }
+.check-text { color: var(--gc-heading); }
+.check-state { color: var(--gc-muted); font-size: 0.78rem; }
+.check-warn .check-state { color: var(--gc-warn); }
+.check-fail .check-state { color: var(--gc-down); }
+
+#run-table .data-table td { padding-bottom: 0.45rem; padding-top: 0.45rem; vertical-align: middle; }
+#run-table .repo-sub { font-size: 0.74rem; }
+#run-table .geo-conf {
+  color: var(--gc-muted);
+  font-family: var(--gc-mono);
+  font-size: 0.72rem;
+  margin-left: 0.3rem;
+}
+
+/* One scroll area for the run's results: the inner table wrapper scrolls
+   (it keeps the sticky header); the outer box only lays out. */
+#run-table.table-scroll {
+  border: 0;
+  border-radius: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+/* Row badges share the `flag` class with the warning notices; keep them pill-sized. */
+.flags-cell .badge.flag {
+  border-radius: 999px;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  padding: 0.08rem 0.45rem;
+}

@@ -40,6 +40,20 @@
     </div>
     {% endfor %}
   </div>
+  {% if token_pool %}
+  <h2 class="run-subhead">Tokens</h2>
+  <div id="run-token-pool" class="run-tally token-tally">
+    {% for account in token_pool.accounts %}
+    {%- set left = account.get('graphql_remaining') -%}{%- set cooling = account.get('cooldown_seconds') or 0 -%}{%- set limits = account.get('secondary_hits') or 0 -%}{%- set errors5xx = account.get('transient_hits') or 0 -%}
+    <div class="tally-cell token-cell{% if account.get('disabled') %} is-down{% elif cooling %} is-cooling{% endif %}">
+      <span class="tally-label">Token {{ loop.index }} <span class="token-state">{% if account.get('disabled') %}disabled{% elif cooling %}cooling {{ cooling|round|int }}s{% else %}ok{% endif %}</span></span>
+      <strong class="tally-value">{{ num(left) if left is not none else '—' }}</strong>
+      <span class="token-meter{% if left is not none and left <= 400 %} low{% endif %}" aria-hidden="true"><span style="width: {{ ([[((left or 0) / 50.0)|round(0, 'floor'), 0]|max, 100]|min) if left is not none else 0 }}%"></span></span>
+      <span class="count-explain muted">GraphQL points left · {{ num(account.get('dispatches') or 0) }} requests · {{ account.get('active') or 0 }}/{{ account.get('active_limit') or 0 }} in flight{% if limits %} · {{ limits }} limit{{ 's' if limits != 1 }}{% endif %}{% if errors5xx %} · {{ errors5xx }} 5xx{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if run.flags %}
   <div id="run-flags" class="flags">
     <ul>
