@@ -4594,3 +4594,226 @@ kbd {
   line-height: 1.4;
   padding: 0.08rem 0.45rem;
 }
+
+/* New detection: two equal source cards */
+.detect-lede { color: var(--gc-muted); margin: -0.4rem 0 1.1rem; max-width: 80ch; }
+.detect-sources { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
+.detect-source {
+  background: var(--gc-surface-alt);
+  border: 1px solid var(--gc-border);
+  border-radius: var(--gc-radius);
+  display: flex;
+  flex-direction: column;
+  padding: 1rem 1.1rem 1.1rem;
+}
+.detect-source h2 { color: var(--gc-heading); font-size: 1.05rem; font-weight: 650; margin: 0 0 0.3rem; }
+.detect-source-note { color: var(--gc-muted); font-size: 0.86rem; margin: 0 0 0.9rem; }
+.detect-source form { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0; }
+.detect-field { display: flex; flex: 1 1 14rem; flex-direction: column; gap: 0.3rem; }
+.detect-field-label { color: var(--gc-muted); font-size: 0.8rem; }
+.detect-source .run-disclosure { margin-top: 0.8rem; }
+.detect-source .run-disclosure .detect-source-note { margin: 0; }
+#detect-new > p:last-child { font-size: 0.85rem; margin: 1rem 0 0; }
+
+/* ── Detect agent use (/detections/from/<id>): numbered steps, same look as the run page ── */
+#detect-options { counter-reset: detect-step; }
+#detect-options .panel-head > p { max-width: 80ch; }
+#detect-options .filter-section {
+  background: var(--gc-surface-alt);
+  border: 1px solid var(--gc-border);
+  border-radius: var(--gc-radius);
+  margin-top: 1rem;
+  padding: 1rem 1.15rem 1.1rem;
+}
+#detect-options .filter-section + .filter-section { border-top: 1px solid var(--gc-border); }
+#detect-options .filter-section h2 {
+  align-items: center;
+  color: var(--gc-heading);
+  counter-increment: detect-step;
+  display: flex;
+  font-size: 1.05rem;
+  font-weight: 650;
+  gap: 0.55rem;
+  margin: 0 0 0.35rem;
+}
+#detect-options .filter-section h2::before {
+  border: 1px solid var(--gc-border-strong);
+  border-radius: 999px;
+  color: var(--gc-muted);
+  content: counter(detect-step);
+  font-family: var(--gc-mono);
+  font-size: 0.72rem;
+  height: 1.35rem;
+  line-height: 1.25rem;
+  text-align: center;
+  width: 1.35rem;
+}
+#detect-options .filter-section > p.muted,
+#detect-options .filter-section > .muted {
+  font-size: 0.86rem;
+  line-height: 1.5;
+  margin: 0 0 0.85rem;
+  max-width: 80ch;
+}
+#detect-options .detect-section-head { align-items: center; margin-bottom: 0.35rem; }
+#detect-options .detect-section-head h2 { margin: 0; }
+
+/* method cards: pros and cons read at a glance */
+#detect-options .method-card {
+  background: var(--gc-surface);
+  border-radius: var(--gc-radius);
+  padding: 0.85rem 0.95rem;
+}
+#detect-options .method-title { color: var(--gc-heading); font-size: 0.95rem; margin-bottom: 0.45rem; }
+#detect-options .method-pros,
+#detect-options .method-cons {
+  font-size: 0.84rem;
+  line-height: 1.45;
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding-left: 0;
+}
+#detect-options .method-cons {
+  border-top: 1px dashed var(--gc-border);
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+}
+#detect-options .method-pros li,
+#detect-options .method-cons li { padding-left: 1.05rem; position: relative; }
+#detect-options .method-pros li + li,
+#detect-options .method-cons li + li { margin-top: 0.3rem; }
+#detect-options .method-pros li::before,
+#detect-options .method-cons li::before {
+  font-family: var(--gc-mono);
+  font-weight: 700;
+  left: 0;
+  position: absolute;
+}
+#detect-options .method-pros li::before { color: var(--gc-ok); content: "+"; }
+#detect-options .method-cons li::before { color: var(--gc-warn); content: "−"; }
+
+/* scope: label, control and note on one readable row each */
+#detect-options #detect-scope-section .field-grid {
+  display: grid;
+  gap: 0.8rem 1.4rem;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+}
+#detect-options #detect-scope-section .field { gap: 0.3rem; }
+#detect-options #detect-scope-section input[type="checkbox"].field-input {
+  height: 1.05rem;
+  min-height: 0;
+  padding: 0;
+  width: 1.05rem;
+}
+#detect-options #detect-scope-section .field-note { font-size: 0.8rem; line-height: 1.45; }
+
+/* footer: actions and what happens next */
+#detect-options .detect-footer {
+  border-top: 1px solid var(--gc-border);
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+}
+#detect-options .detect-footer .form-actions { margin: 0 0 0.5rem; }
+#detect-options .detect-footer p,
+#detect-options .detect-caveat { font-size: 0.84rem; max-width: 80ch; }
+#detect-options .detect-caveat { margin-top: 0.9rem; }
+
+/* ── Shared page style (from the run and detection pages): section cards,
+   one heading style, readable intro paragraphs. Text is unchanged. ── */
+.panel .filter-section {
+  background: var(--gc-surface-alt);
+  border: 1px solid var(--gc-border);
+  border-radius: var(--gc-radius);
+  box-shadow: none;
+  padding: 1rem 1.15rem 1.1rem;
+}
+.panel .filter-section + .filter-section { margin-top: 1rem; }
+.panel .filter-section > h2:first-child,
+.panel .filter-section > .detect-section-head h2 {
+  color: var(--gc-heading);
+  font-size: 1.05rem;
+  font-weight: 650;
+  margin: 0 0 0.35rem;
+}
+.panel .filter-section > p.muted {
+  font-size: 0.86rem;
+  line-height: 1.5;
+  max-width: 80ch;
+}
+.panel .method-card { background: var(--gc-surface); border-radius: var(--gc-radius); }
+.panel-head > p,
+.panel-head > .muted { max-width: 80ch; }
+.panel > p.muted { font-size: 0.88rem; line-height: 1.5; max-width: 80ch; }
+
+/* ── Classic console look (Settings → Look). Re-dresses today's layouts in the
+   instrument-console vocabulary. The readability fixes (one results scroll
+   area, pill-sized row badges, grouped buttons, token stats, saved warnings)
+   are not overridden here. ── */
+[data-style="classic"] .panel .filter-section {
+  background: var(--gc-surface);
+  box-shadow: var(--gc-shadow);
+  padding: 1.25rem 1.25rem 1.35rem;
+}
+[data-style="classic"] .panel .filter-section > h2:first-child,
+[data-style="classic"] .panel .filter-section > .detect-section-head h2,
+[data-style="classic"] .detect-source h2 {
+  font-size: 0.95rem;
+}
+[data-style="classic"] #detect-options .filter-section h2::before { display: none; }
+[data-style="classic"] #detect-options .method-pros,
+[data-style="classic"] #detect-options .method-cons {
+  border-top: 0;
+  list-style: disc;
+  margin: 6px 0;
+  padding: 0 0 0 18px;
+}
+[data-style="classic"] #detect-options .method-pros li,
+[data-style="classic"] #detect-options .method-cons li { padding-left: 0; }
+[data-style="classic"] #detect-options .method-pros li::before,
+[data-style="classic"] #detect-options .method-cons li::before { content: none; }
+[data-style="classic"] #detect-options .method-cons li::marker { color: var(--gc-down); }
+[data-style="classic"] .detect-source { background: var(--gc-surface); }
+
+/* mono capital micro-labels */
+[data-style="classic"] .detect-field-label,
+[data-style="classic"] .run-facts dt,
+[data-style="classic"] .tally-label,
+[data-style="classic"] #run-actions .action-group-title {
+  color: var(--gc-muted);
+  font-family: var(--gc-mono);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* filter chips as outline pills */
+[data-style="classic"] .run-filter li {
+  background: transparent;
+  border-color: var(--gc-border-strong);
+  border-radius: 999px;
+  color: var(--gc-muted);
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* "What happened" and token cells as plain bordered boxes */
+[data-style="classic"] .run-tally {
+  background: transparent;
+  border: 0;
+  gap: 0.6rem;
+}
+[data-style="classic"] .tally-cell {
+  background: transparent;
+  border: 1px solid var(--gc-border-strong);
+  border-radius: 4px;
+}
+[data-style="classic"] .tally-value { font-size: 1.1rem; }
+
+/* data quality as the original plain list */
+[data-style="classic"] .check-dot { display: none; }
+[data-style="classic"] .quality-checks li { display: block; }
+[data-style="classic"] .check-text { font-weight: 650; }
+[data-style="classic"] .check-ok .check-state { display: none; }
+[data-style="classic"] .check-state::before { content: "— "; }
