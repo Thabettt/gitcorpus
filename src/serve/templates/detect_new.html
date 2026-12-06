@@ -4,59 +4,56 @@
 <section class="panel" id="detect-new">
   <div class="panel-head">
     <h1>New detection</h1>
-    <p class="muted">Two detection methods are available: <strong>GitHub API</strong> (default — no downloads, rate-limited) and <strong>local clone via git</strong> (no API quota; downloads each repo and records the API-only <code>label</code>/<code>issue</code> channels as skipped). Pick one on the next screen. Detection scans a frozen repo list and stores per-repo agent evidence.</p>
   </div>
+  <p class="detect-lede">Two detection methods are available: <strong>GitHub API</strong> (default — no downloads, rate-limited) and <strong>local clone via git</strong> (no API quota; downloads each repo and records the API-only <code>label</code>/<code>issue</code> channels as skipped). Pick one on the next screen. Detection scans a frozen repo list and stores per-repo agent evidence.</p>
   {% if errors %}
   <div id="detect-new-errors" class="empty-state error-state" role="alert">
     {% for error in errors %}<p>{{ error }}</p>{% endfor %}
     {% for hint in hints %}<p class="muted">{{ hint }}</p>{% endfor %}
   </div>
   {% endif %}
-  <section class="filter-section" id="detect-from-search">
-    <h2>From a finished search</h2>
-    <p class="muted">Uses that search’s frozen repos, in star order. You’ll pick the pack, agents, channels, and a top-N limit on the next page.</p>
-    {% if sources %}
-    <form action="/detections/new" method="post">
-      <input type="hidden" name="csrf" value="{{ csrf_token }}">
-      <div class="field-grid">
-        <label class="field" for="detect-source">
-          <span class="field-label">Finished search</span>
+  <div class="detect-sources">
+    <section class="detect-source" id="detect-from-search">
+      <h2>From a finished search</h2>
+      <p class="detect-source-note">Uses that search’s frozen repos, in star order. You’ll pick the pack, agents, channels, and a top-N limit on the next page.</p>
+      {% if sources %}
+      <form action="/detections/new" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <label class="detect-field" for="detect-source">
+          <span class="detect-field-label">Search</span>
           <select class="field-input" id="detect-source" name="source">
             {% for source in sources %}
-            <option value="{{ source.id }}">#{{ source.id }} · {{ source.hash_short }} · {{ source.repos }} repos · {{ source.when }}{% if source.status == "partial" %} · partial{% endif %}</option>
+            <option value="{{ source.id }}">#{{ source.id }} · {{ "{:,}".format(source.repos) if source.repos is number else source.repos }} repos · {{ source.when }}{% if source.status == "partial" %} · partial{% endif %}</option>
             {% endfor %}
           </select>
         </label>
-      </div>
-      <div class="form-actions">
         <button id="detect-new-search" class="button primary" type="submit">Continue</button>
+      </form>
+      {% else %}
+      <div class="empty-state">
+        <p>No finished searches yet</p>
+        <p class="muted">Run a search first, or import a repo list.</p>
+        <p class="empty-actions"><a class="button ghost" href="/find">New search</a></p>
       </div>
-    </form>
-    {% else %}
-    <div class="empty-state">
-      <p>No finished searches yet</p>
-      <p class="muted">Run a search first, or import a repo list below.</p>
-      <p class="empty-actions"><a class="button ghost" href="/find">New search</a></p>
-    </div>
-    {% endif %}
-  </section>
-  <section class="filter-section" id="detect-from-csv">
-    <h2>From a CSV or JSON file</h2>
-    <p class="muted">Accepts this app’s search exports (the JSON <code>items</code> array or a corpus CSV) and plain repo lists with a <code>repo</code> or <code>full_name</code> field plus an optional <code>stars</code>/<code>stargazers</code> field (the shape of <code>repos_rust.csv</code>). No row limit; duplicates and malformed rows are skipped.</p>
-    <form action="/detections/new" method="post" enctype="multipart/form-data">
-      <input type="hidden" name="csrf" value="{{ csrf_token }}">
-      <div class="field-grid">
-        <label class="field" for="detect-csv">
-          <span class="field-label">Repo list (CSV or JSON)</span>
+      {% endif %}
+    </section>
+    <section class="detect-source" id="detect-from-csv">
+      <h2>From a CSV or JSON file</h2>
+      <p class="detect-source-note">The import becomes a frozen search run; you’ll choose the pack and channels on the next page.</p>
+      <form action="/detections/new" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <label class="detect-field" for="detect-csv">
+          <span class="detect-field-label">File</span>
           <input class="field-input" type="file" id="detect-csv" name="import_file" accept=".csv,.json,text/csv,application/json" required>
-          <span class="field-note muted">The import becomes a frozen search run; you’ll choose the pack and channels on the next page.</span>
         </label>
-      </div>
-      <div class="form-actions">
         <button id="detect-new-csv" class="button primary" type="submit">Import and continue</button>
-      </div>
-    </form>
-  </section>
+      </form>
+      <details class="run-disclosure">
+        <summary>Accepted formats</summary>
+        <p class="detect-source-note">Accepts this app’s search exports (the JSON <code>items</code> array or a corpus CSV) and plain repo lists with a <code>repo</code> or <code>full_name</code> field plus an optional <code>stars</code>/<code>stargazers</code> field (the shape of <code>repos_rust.csv</code>). No row limit; duplicates and malformed rows are skipped.</p>
+      </details>
+    </section>
+  </div>
   <p><a href="/detections">All detections</a></p>
 </section>
 {% endblock %}
