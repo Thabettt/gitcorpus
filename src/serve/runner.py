@@ -185,7 +185,7 @@ def _audit_hook(
         record = audit.record_from_response(
             params,
             response,
-            token_fp=deps.token_fp,
+            token_fp=audit.sender_fingerprint(response, deps.token_fp),
             latency_ms=latency_ms,
             run_id=run_id,
             phase=phase,
