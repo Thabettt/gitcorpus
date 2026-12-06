@@ -52,7 +52,16 @@ The same four accounts had been scanning since 03:59, so the run began inside an
 | 20:30 | 1,450 | 687 ms | 1,902 |
 | 21:00 | 787 | 692 ms | 3,443 |
 
-≈ 1,650–1,820 repos per half hour ≈ **55–61 repos/min** through the middle of the run (one issue query per repo scan, plus identity retries). GraphQL remaining never dropped below ~1,560 per identity after the first window: the run was **latency-bound**, as the estimate predicted: 5.67 h × 12 workers ÷ 17,757 repos ≈ **13.8 s per repo per worker**, just under the 15 s measured on run #155.
+≈ 1,650–1,820 repos per half hour ≈ **55–61 repos/min** through the middle of the run (one issue query per repo scan, plus identity retries). Averaged over the run that is 5.67 h × 12 slots ÷ 17,757 repos ≈ **13.8 s per repo per slot**, just under the 15 s measured on run #155.
+
+**What limited throughput** (re-measured from `audit_log` on 2026-12-06; the options page had called the run latency-bound, and it was not):
+
+- **GitHub latency did not fill the slots.** Summed request time used 47–62% of the 12 slots' capacity through the steady state (73% only in the 20:30 bucket). Requests in flight per identity averaged **1.4–1.9 of 3**; all three slots were in a request at once only **14–28%** of the time, rising to 37–42% in the last hour.
+- **The pacer's budget rate bound much of the time.** Applying `_resource_interval` to each response's `x-ratelimit-remaining`/`reset` gives the dispatch rate the pool allowed. Per identity per 10-minute window (120 windows, 16:00–21:00), actual dispatches ran at **81–100% of that rate in 46 windows**, 60–80% in 33, and under 60% in 41. In the first window the core budget sat at the reserve and pacing alone set the speed (§13.4).
+- **The remainder is client-side time per repo** (parsing, rule matching, evidence writes while a lease is held) and the per-slot step-downs after 5xx.
+- **GitHub kept two GraphQL counters per token.** Every identity shows two GraphQL `x-ratelimit-reset` values about 6 s apart in each hour (12–14 windows per identity over 5.7 h against 7 for `core`). Each counter started near 0 and climbed to about 3,000–3,400 independently, so one token spent **≈ 6,700 points in the 16:40–17:40 hour** while `x-ratelimit-limit` read 5,000. GitHub doesn't document this. It is why "remaining" never fell below ~1,560 even though GitHub charged ≈ 7 points per repo (≈ 124,000 over the run, matching the 126,799-point ledger). With a single counter, 4 × 4,600 usable points ÷ 7 per repo would cap the run at ≈ 2,600 repos/h, or **≈ 6.8 h** for this corpus.
+
+So `MEASURED_SECONDS_PER_REPO` is an empirical rate for this pool and pack, not a latency floor, and lower network latency would buy little.
 
 Per-repo request pattern (sequential within a repo, [07 §7.5](07-api-detection.md)): tree (+ `GET /repos` when no default branch is stored; + root listing when truncated) → `.gitignore` → targeted content probes → history → PRs → issues.
 
@@ -67,8 +76,8 @@ Per-repo request pattern (sequential within a repo, [07 §7.5](07-api-detection.
 
 Three engineering facts fall out of this table:
 
-1. **The PR query is the long pole** (p95 11 s) and the only source of 5xx (148) — exactly why `_fetch_pr_payload` has the 50/25/10 paged fallback, why the pool steps an identity's `active_limit` down on 5xx (151 transient hits in total), and why `MEASURED_SECONDS_PER_REPO` (15 s) is dominated by it.
-2. **The PR query costs ~4 points, not the 3 the cost profile assumes.** Total GraphQL spend was **126,799 points** vs the estimate's 106,542 (+19%). The latency bound still held (the run finished under the estimate), but the pacing profile under-prices PR queries for v2 packs, whose PR query includes `reviews(first: 50)` ([15](15-known-defects.md) D-12).
+1. **The PR query is the long pole** (p95 11 s) and the only source of 5xx (148) — exactly why `_fetch_pr_payload` has the 50/25/10 paged fallback, and why the pool steps an identity's `active_limit` down on 5xx (151 transient hits in total). It is the slowest single request, but at p50 2.3 s it is a minority of the 13.8 s per repo per slot (see "What limited throughput" above).
+2. **The PR query costs ~4 points, not the 3 the cost profile assumes.** Total GraphQL spend was **126,799 points** vs the estimate's 106,542 (+19%). The run still finished under the estimate only because GitHub kept two GraphQL counters per token (see "What limited throughput" above). The pacing profile under-prices PR queries for v2 packs, whose PR query includes `reviews(first: 50)` ([15](15-known-defects.md) D-12).
 3. **Content caps were enforced after download.** The file phase recorded **zero `206 Partial Content`** responses: GitHub served whole files despite the `Range: bytes=0-131071` header, and the 28 "content exceeds 131072-byte cap" notes came from the post-fetch length check in `_probe_content` ([07 §7.6](07-api-detection.md)). The cap still protects parsing; it does not save bandwidth.
 
 ## 13.6 Per-repo commits (throughout)
