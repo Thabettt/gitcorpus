@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import Engine
 
@@ -91,6 +92,11 @@ def _default_runner(run_id: int, filter_spec: dict) -> RunPayload:
 
 
 def _error_message(exc: BaseException) -> str:
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return (
+            "could not reach GitHub: the connection kept timing out or being refused, "
+            "even after retrying for several minutes; check the network, then press Resume"
+        )
     text = f"{type(exc).__name__}: {exc}"
     text = text.split("\n", 1)[0]
     for marker in ("{", "Validation Failed", "upstream"):
@@ -588,7 +594,11 @@ def execute_run(
                     skipped=payload.skipped or 0,
                     incomplete_shards=1 if payload.incomplete else 0,
                     bundle_dir=bundle_dir,
-                    result_summary=_with_code_version(payload.result_summary),
+                    result_summary=_with_code_version(
+                        {**(payload.result_summary or {}), "warnings": list(payload.warnings)}
+                        if payload.warnings
+                        else payload.result_summary
+                    ),
                     finished_at=func.now(),
                     error=None,
                     progress_phase=None,
