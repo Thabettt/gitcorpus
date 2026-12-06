@@ -42,6 +42,7 @@ from lib.gh_client import (
     token_fingerprint,
 )
 from lib.graphql_batch import fetch_batch
+from lib.token_pool import TokenPool
 from limiter.adaptive import (
     MAX_BATCH,
     MAX_WINDOW,
@@ -83,6 +84,8 @@ class RunnerConfig:
     adaptive: bool = False
     concurrency: int = 1
     discovery_concurrency: int = 32
+    # Set when the search runs on the four-token pool (`serve.search_credentials`).
+    pool: TokenPool | None = None
 
 
 def runner_config_from(settings: RunSettings) -> RunnerConfig:
@@ -258,7 +261,12 @@ def _hydrate(
     if not candidates:
         return RefreshStats()
     adaptive = None
-    if cfg.adaptive or adaptive_enabled():
+    concurrency = cfg.concurrency
+    if cfg.pool is not None:
+        # The pool gates each token itself; the window controller would only
+        # second-guess it.
+        concurrency = cfg.pool.worker_limit
+    elif cfg.adaptive or adaptive_enabled():
         ceiling = min(MAX_WINDOW, cfg.concurrency)
         if ceiling >= MIN_WINDOW:
             # The controller must share `refresh_repos_batched`'s clock: this call leaves
@@ -280,7 +288,7 @@ def _hydrate(
         allow_requests=cfg.graphql_batch,
         on_progress=on_progress,
         on_apply_progress=on_apply_progress,
-        concurrency=cfg.concurrency,
+        concurrency=concurrency,
         adaptive=adaptive,
         jitter=random.random,
     )
@@ -1118,7 +1126,14 @@ def _run_filter(
         unchanged=stats.unchanged,
         skipped=stats.skipped,
         timings=timings,
+        result_summary={"token_pool": _token_pool_summary(cfg.pool)},
     )
+
+
+def _token_pool_summary(pool: TokenPool | None) -> dict[str, object]:
+    if pool is None:
+        return {"mode": "single"}
+    return {"mode": "pool4", **pool.stats()}
 
 
 def make_runner(deps: Deps, *, config: RunnerConfig | None = None) -> Runner:
