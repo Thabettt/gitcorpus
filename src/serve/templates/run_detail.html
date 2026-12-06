@@ -9,35 +9,31 @@
 </section>
 {% else %}
 <section class="panel" id="run-header" data-run-id="{{ run.id }}">
-  <div class="panel-head">
-    <h1>Search #{{ run.id }} — {{ sentence }}</h1>
+  <div class="panel-head run-head">
+    <h1>Search #{{ run.id }}</h1>
     <span class="run-hash-wrap">
       <span id="run-hash" class="mono" data-hash="{{ run.filter_hash }}">{{ run.hash_short }}</span>
       <button id="copy-hash" class="button ghost" type="button" data-copy="{{ run.filter_hash }}">Copy hash</button>
       <button id="copy-link" class="button ghost" type="button" data-copy-url="true">Copy link</button>
     </span>
   </div>
+  <ul id="run-asked-for" class="run-filter" aria-label="What this search asked for">
+    {% for part in sentence.split(' · ') %}
+    <li>{{ part }}</li>
+    {% endfor %}
+  </ul>
   {% include "partials/status.html" %}
-  <details id="run-timestamps">
-    <summary>Technical details</summary>
+  <details id="run-timestamps" class="run-disclosure">
+    <summary>Timestamps and query</summary>
     <div class="run-meta">
       <span id="run-created" data-field="created">created {{ run.created_at }}</span>
       <span id="run-started" data-field="started">started {{ run.started_at }}</span>
       <span id="run-finished" data-field="finished">finished {{ run.finished_at }}</span>
       <span id="run-duration" data-field="duration">duration {{ run.duration }}</span>
+      <span id="run-query" data-field="query">query {{ run.q or '—' }}</span>
     </div>
   </details>
   <p class="ledger-foot mono">filter_hash {{ run.hash_short }} · frozen</p>
-</section>
-<section class="panel" id="run-asked-for">
-  <details>
-    <summary>What this search asked for</summary>
-    <p>{{ sentence }}</p>
-    <details>
-      <summary>Technical details</summary>
-      <p class="mono">{{ run.q or '—' }}</p>
-    </details>
-  </details>
 </section>
 <section hx-get="/partials/runs/{{ run.id }}/quality" hx-trigger="load" hx-swap="outerHTML">
   <p>Data quality is loading…</p>
