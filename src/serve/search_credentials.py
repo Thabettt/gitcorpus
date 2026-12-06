@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 import httpx
@@ -72,3 +73,29 @@ def build_search_deps(
         audit_buffer=buffer,
     )
     return deps, pool
+
+
+def start_pool_stats_writer(
+    engine: Engine, run_id: int, pool: TokenPool, *, interval: float = 5.0
+) -> Callable[[], None]:
+    """Save the pool's per-token stats on the run every ``interval`` seconds while
+    it is running, so the run page can show them live. Returns a stop function."""
+    from serve.detect import _persist_detection_pool_stats
+
+    stopped = threading.Event()
+
+    def loop() -> None:
+        while not stopped.wait(interval):
+            try:
+                _persist_detection_pool_stats(engine, run_id, {"mode": "pool4", **pool.stats()})
+            except Exception:  # noqa: BLE001 - stats are best effort
+                continue
+
+    thread = threading.Thread(target=loop, name=f"search-pool-stats-{run_id}", daemon=True)
+    thread.start()
+
+    def stop() -> None:
+        stopped.set()
+        thread.join(timeout=interval + 1.0)
+
+    return stop

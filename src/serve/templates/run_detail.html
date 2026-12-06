@@ -40,44 +40,51 @@
   <p>Data quality is loading…</p>
 </section>
 <section class="panel" id="run-actions">
-  <div class="form-actions action-grid">
-{%- if run.status in ('done', 'partial') %}
-    <a id="detect-agent-use" class="button" href="/detections/from/{{ run.id }}" title="Scans the frozen corpus through GitHub’s API on its own allowance and stores evidence per repo.">Detect agent use</a>
+  {%- set finished = run.status in ('done', 'partial') %}
+  <div class="action-group">
+    <h2 class="action-group-title">Use these results</h2>
+    <div class="action-row-buttons">
+{%- if finished %}
+      <a id="detect-agent-use" class="button primary" href="/detections/from/{{ run.id }}" title="Scans the frozen corpus through GitHub’s API on its own allowance and stores evidence per repo.">Detect agent use</a>
+      <button id="freeze-open" class="button" type="button" data-open="freeze-modal">Freeze as corpus…</button>
 {%- else %}
-    <button id="detect-agent-use" class="button" type="button" disabled title="Detection runs on searches that finished (done or partial).">Detect agent use</button>
+      <button id="detect-agent-use" class="button" type="button" disabled title="Detection runs on searches that finished (done or partial).">Detect agent use</button>
 {%- endif %}
-    <a id="export-json" class="button" href="/runs/{{ run.id }}/export?format=json">Export JSON</a>
-    <a id="export-csv" class="button" href="/runs/{{ run.id }}/export?format=csv">Export CSV</a>
-    <button id="clone-open" class="button" type="button" data-open="clone-modal">Clone code…</button>
-    <button id="save-filter-open" class="button" type="button" data-open="save-filter-modal">Save filter…</button>
-{%- if run.status in ('done', 'partial') %}
-    <button id="freeze-open" class="button" type="button" data-open="freeze-modal">Freeze as corpus…</button>
+      <a id="export-json" class="button" href="/runs/{{ run.id }}/export?format=json">Export JSON</a>
+      <a id="export-csv" class="button" href="/runs/{{ run.id }}/export?format=csv">Export CSV</a>
+      <button id="clone-open" class="button" type="button" data-open="clone-modal">Clone code…</button>
+    </div>
+    <p id="detect-agent-use-note" class="action-hint">Detection scans the frozen list through GitHub’s API.{% if finished %} Freezing records it as a corpus, with no GitHub calls.{% endif %} Exports and clones don’t use the API.{% if latest_detect %} Latest: <a href="/detections/{{ latest_detect.id }}">detection #{{ latest_detect.number }}</a>, {{ latest_detect.signals }} agent signal(s).{% endif %}</p>
+  </div>
+  <div class="action-group">
+    <h2 class="action-group-title">This search</h2>
+    <div class="action-row-buttons">
+      <form id="replay" action="/runs/{{ run.id }}/replay" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <button class="button" type="submit">Search again</button>
+      </form>
+{%- if run.status in ('failed', 'partial', 'cancelled') %}
+      <form id="resume" method="post" action="/runs/{{ run.id }}/resume">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <button class="button" type="submit">Resume</button>
+      </form>
 {%- endif %}
+      <button id="save-filter-open" class="button" type="button" data-open="save-filter-modal">Save filter…</button>
 {%- if compare_candidates %}
-    <form id="compare-form" class="inline-form" action="/runs/{{ run.id }}/diff" method="get">
-      <label class="field" for="compare-against">
-        <span class="field-label">Compare with…</span>
+      <form id="compare-form" class="compare-inline" action="/runs/{{ run.id }}/diff" method="get">
+        <label class="sr-only" for="compare-against">Compare with</label>
         <select class="field-input" id="compare-against" name="against">
           {% for option in compare_candidates %}
-          <option value="{{ option.id }}">#{{ option.id }} · {{ status_label(option.status) }} · {{ option.ran_at }}</option>
+          <option value="{{ option.id }}">#{{ option.id }} · {{ status_label(option.status) }} · {{ option.ran_at[:10] }}</option>
           {% endfor %}
         </select>
-      </label>
-      <button id="compare-submit" class="button ghost" type="submit">Compare</button>
-    </form>
+        <button id="compare-submit" class="button ghost" type="submit">Compare</button>
+      </form>
 {%- else %}
-    <a id="compare-with" class="button ghost" href="/runs/{{ run.id }}/diff">Compare with…</a>
+      <a id="compare-with" class="button ghost" href="/runs/{{ run.id }}/diff">Compare with…</a>
 {%- endif %}
-    <form id="replay" action="/runs/{{ run.id }}/replay" method="post">
-      <input type="hidden" name="csrf" value="{{ csrf_token }}">
-      <button class="button primary" type="submit">Search again</button>
-    </form>
-{%- if run.status in ('failed', 'partial', 'cancelled') %}
-    <form id="resume" method="post" action="/runs/{{ run.id }}/resume">
-      <input type="hidden" name="csrf" value="{{ csrf_token }}">
-      <button class="button primary" type="submit">Resume</button>
-    </form>
-{%- endif %}
+    </div>
+    <p class="action-hint">Search again runs the same filter as a new search; this one stays frozen.</p>
   </div>
   {% if save_notice %}
   <p id="save-filter-ok" class="muted">Saved this filter to your library.</p>
@@ -85,12 +92,7 @@
   {% if save_error %}
   <p id="save-filter-error" class="flag error">Could not save the filter: {% if save_error == 'duplicate_name' %}a saved filter with that name already exists.{% elif save_error == 'invalid_name' %}that name is not valid.{% else %}the stored filter is not valid.{% endif %}</p>
   {% endif %}
-  <p id="detect-agent-use-note" class="muted">Detect agent use scans the frozen corpus through GitHub’s API on its own allowance and stores evidence per repo.{% if latest_detect %} Latest: <a href="/detections/{{ latest_detect.id }}">detection #{{ latest_detect.number }}</a> — {{ latest_detect.signals }} agent signal(s).{% endif %}</p>
-  <p class="muted">Export downloads the frozen result list as JSON or CSV. Clone copies repo contents to this machine — no GitHub API calls; uses disk and time. Search again starts a new search with the same filter; the old results stay frozen.</p>
-{%- if run.status in ('done', 'partial') %}
-  <p class="muted">Freeze as corpus records the exact repos and details as of now. No GitHub calls; does not copy code.</p>
-{%- endif %}
-  <p><a href="/runs">All searches</a></p>
+  <p class="action-foot"><a href="/runs">All searches</a></p>
 </section>
 <span id="table-loading" class="htmx-indicator muted" role="status">Loading results…</span>
 <div id="run-table" class="table-scroll sticky-head">{% include "partials/table.html" %}</div>
