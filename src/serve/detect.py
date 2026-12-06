@@ -291,10 +291,10 @@ def build_detect_runner(engine: Engine) -> Runner:
             from serve.runner import build_deps
 
             tokens = load_tokens()
-            token_error = token_mode_error(settings.detect_token_mode, len(tokens))
+            token_error = token_mode_error(settings.api_token_mode, len(tokens))
             if token_error is not None:
                 raise ValueError(token_error)
-            if settings.detect_token_mode == TOKEN_MODE_SINGLE:
+            if settings.api_token_mode == TOKEN_MODE_SINGLE:
                 deps = build_deps(engine, max_concurrent=settings.limiter_max_concurrent)
                 try:
                     payload = run_detection(
@@ -311,7 +311,7 @@ def build_detect_runner(engine: Engine) -> Runner:
                     )
                 finally:
                     deps.client.close()
-            elif settings.detect_token_mode == TOKEN_MODE_POOL4:
+            elif settings.api_token_mode == TOKEN_MODE_POOL4:
                 token_pool = _build_detection_token_pool(
                     engine,
                     tokens,
@@ -341,7 +341,7 @@ def build_detect_runner(engine: Engine) -> Runner:
                 finally:
                     token_pool.close()
             else:  # pragma: no cover - persisted and environment values are constrained
-                raise ValueError(f"unknown API detection token mode {settings.detect_token_mode!r}")
+                raise ValueError(f"unknown API detection token mode {settings.api_token_mode!r}")
         try:
             _annotate_payload_countries(engine, payload)
         except Exception as exc:  # country enrichment must never fail a detection
@@ -1240,7 +1240,7 @@ def register_detect(
             )
         settings = load_run_settings(engine)
         configured_tokens = len(load_tokens())
-        configured_error = token_mode_error(settings.detect_token_mode, configured_tokens)
+        configured_error = token_mode_error(settings.api_token_mode, configured_tokens)
         if spec.source == "api" and configured_error is not None:
             return templates.TemplateResponse(
                 request,
@@ -1388,7 +1388,7 @@ def register_detect(
         repos = min(candidates, limit_value) if limit_value is not None else candidates
         settings = load_run_settings(engine)
         configured_tokens = len(load_tokens())
-        pooled_mode = settings.detect_token_mode == TOKEN_MODE_POOL4
+        pooled_mode = settings.api_token_mode == TOKEN_MODE_POOL4
         estimate_tokens = FIXED_API_TOKEN_COUNT if pooled_mode else 1
         estimate_concurrency = (
             min(
@@ -1419,9 +1419,9 @@ def register_detect(
                 seconds_per_repo=MEASURED_SECONDS_PER_REPO,
             )
         api_estimate["configured_tokens"] = configured_tokens
-        api_estimate["token_mode"] = settings.detect_token_mode
+        api_estimate["token_mode"] = settings.api_token_mode
         api_estimate["pool_ready"] = (
-            token_mode_error(settings.detect_token_mode, configured_tokens) is None
+            token_mode_error(settings.api_token_mode, configured_tokens) is None
         )
         free_mb = (
             clone_disk_free("clones") if clone_disk_free is not None else free_disk_mb("clones")

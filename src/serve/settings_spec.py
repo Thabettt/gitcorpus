@@ -14,7 +14,7 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "detect_concurrency": (1, 64),
 }
 _CHOICES: dict[str, frozenset[str]] = {
-    "detect_token_mode": frozenset({"single", "pool4"}),
+    "api_token_mode": frozenset({"single", "pool4"}),
 }
 
 _CORPUS_VALUES: dict[str, object] = {

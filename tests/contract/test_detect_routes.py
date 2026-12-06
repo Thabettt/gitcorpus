@@ -416,7 +416,7 @@ def test_start_detection_records_fast_mode_and_shows_it(clean):
 def test_start_pool4_detection_rejects_two_or_three_configured_tokens(clean, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKENS", "token-one,token-two")
     monkeypatch.setenv("GITHUB_TOKEN", "single-token-is-ignored")
-    update_run_settings(clean, {"detect_token_mode": "pool4"})
+    update_run_settings(clean, {"api_token_mode": "pool4"})
     client = make_client(clean)
     source = seed_find_run(clean)
     seed_pack(clean)
