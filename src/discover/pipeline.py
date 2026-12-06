@@ -17,6 +17,7 @@ from discover.graphql_search import count_queries, iter_pages
 from discover.org_enum import iter_org_repos, iter_user_repos
 from discover.since_scan import iter_since_pages, save_checkpoint
 from lib import audit, cancellation, progress
+from lib.credentials import CredentialSource
 from lib.deadlines import DeadlineExceededError
 from lib.gh_client import PartialResultsError, RequestFailed, ThrottledError
 from lib.graphql_batch import MalformedResponse
@@ -35,7 +36,8 @@ _UPSERT_EVERY_ITEMS = 1000
 
 @dataclass(frozen=True)
 class Deps:
-    client: httpx.Client
+    # One fixed token's client, or a token pool lending one per request.
+    client: httpx.Client | CredentialSource
     engine: sqlalchemy.Engine
     redis: object | None = None
     limiter: BucketLimiter | None = None

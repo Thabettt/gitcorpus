@@ -19,7 +19,14 @@ from typing import TYPE_CHECKING, Any, Literal
 import httpx
 
 from lib import audit, cancellation
-from lib.credentials import Cost, CredentialSource, SingleCredential
+from lib.credentials import (
+    Cost,
+    CredentialSource,
+    SingleCredential,
+    TokenPoolConfigurationError,
+    TokenPoolExhausted,
+    TokenPoolRetryExhausted,
+)
 from lib.gh_client import API_BASE, request_with_retry, resource_for_url
 
 if TYPE_CHECKING:
@@ -54,18 +61,6 @@ query {
   rateLimit { cost limit used remaining resetAt }
 }
 """
-
-
-class TokenPoolConfigurationError(ValueError):
-    pass
-
-
-class TokenPoolExhausted(RuntimeError):
-    """No configured identity can safely serve another request."""
-
-
-class TokenPoolRetryExhausted(RuntimeError):
-    """A unit of work has already tried every currently usable identity."""
 
 
 @dataclass(frozen=True)
