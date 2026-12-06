@@ -18,6 +18,7 @@ from store.settings import (
     RunSettings,
     env_pinned_fields,
     load_run_settings,
+    pinned_by,
     update_run_settings,
 )
 
@@ -68,6 +69,7 @@ def _render(
             "defaults": _DEFAULTS.as_dict(),
             "ranges": bounds_text(),
             "pinned": env_pinned_fields(),
+            "token_mode_pin": pinned_by("api_token_mode"),
             "token_present": present,
             "token_count": token_count,
             "token_source": token_source_name if token_source_name is not None else token_source(),
@@ -156,12 +158,12 @@ def register_settings(
                 errors=(_HYDRATE_CONSTRAINT,),
                 hints=(_HYDRATE_HINT,),
             )
-        mode_error = token_mode_error(effective.detect_token_mode, count_ok())
+        mode_error = token_mode_error(effective.api_token_mode, count_ok())
         if mode_error is not None:
             hint = (
                 "Set GITHUB_TOKENS to four comma-separated owned/authorized tokens. "
                 "Their values are never shown or stored."
-                if effective.detect_token_mode == TOKEN_MODE_POOL4
+                if effective.api_token_mode == TOKEN_MODE_POOL4
                 else "Set GITHUB_TOKEN or GITHUB_TOKENS before enabling API detection."
             )
             return _render(
