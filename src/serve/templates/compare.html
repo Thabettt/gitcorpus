@@ -263,10 +263,7 @@
 
         <!-- ── Tab 4: Time Series ────────────────────────────────────────── -->
         <div id="tab-time" class="compare-tab-panel" hidden>
-          <div class="compare-chart-card compare-chart-full" style="background:#fff9e6;border-left:4px solid #ffb74d">
-            <p style="margin:0;font-size:.85rem"><strong>Scope:</strong> timeline charts show the <strong>committing cohort</strong> only — repos where AI actually authored code. Latent adopters (tooling present, no AI commits yet) are excluded because they lack a reliable adoption date; across stacks that's 19–39% of the broad agentic cohort, and Go in particular would otherwise drop ~39% of its adopters silently. Headline adoption rates elsewhere in the dashboard still use the broad definition (<code>agentic_present</code>).</p>
-          </div>
-          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+          <div class="compare-chart-card compare-chart-full">
             <h3>First AI Signal — Monthly Cohort <span class="muted" style="font-weight:400;font-size:.8rem">(adoption rate per month)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>first_signal_at</code>: when the earliest agent trace appeared on each repo.</p>
             <div class="compare-chart-wrap"><canvas id="chart-time-series"></canvas></div>
@@ -432,7 +429,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf51"></script>
+<script src="/static/compare.js?v=perf56"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -758,32 +755,54 @@
 }
 .compare-info-btn:active { transform: translateY(1px); }
 
+.compare-info-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(32, 29, 22, 0.42);
+  backdrop-filter: blur(1.5px);
+  animation: compareInfoBackdropIn .15s ease-out;
+}
+@keyframes compareInfoBackdropIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 .compare-info-pop {
-  position: absolute;
-  z-index: 50;
-  width: 320px;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1000;
+  width: 480px;
   max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
   background: var(--gc-surface, #fffdf8);
   color: var(--gc-text, #201d16);
   border: 1px solid var(--gc-border, #e2dbc6);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
-  padding: .9rem 1rem .85rem;
-  font-size: .82rem;
-  line-height: 1.45;
-  animation: compareInfoPopFadeIn .14s ease-out;
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.28), 0 4px 12px rgba(0,0,0,.14);
+  padding: 0;
+  font-size: .9rem;
+  line-height: 1.5;
+  animation: compareInfoPopIn .18s cubic-bezier(.2,.9,.3,1.1);
 }
-@keyframes compareInfoPopFadeIn {
-  from { opacity: 0; transform: translateY(-3px); }
-  to   { opacity: 1; transform: translateY(0); }
+@keyframes compareInfoPopIn {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(.96); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 .compare-info-pop-header {
-  display: flex; align-items: flex-start; justify-content: space-between;
-  gap: .5rem; margin-bottom: .4rem;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .5rem;
+  padding: 1rem 1.1rem .75rem;
+  border-bottom: 1px solid var(--gc-border, #e2dbc6);
+  position: sticky; top: 0;
+  background: var(--gc-surface, #fffdf8);
+  border-radius: 12px 12px 0 0;
 }
 .compare-info-pop h5 {
   margin: 0;
-  font-size: .9rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--gc-accent, #1d3557);
   letter-spacing: .01em;
@@ -791,39 +810,75 @@
 .compare-info-pop-close {
   background: transparent;
   border: 0;
-  padding: 0 .1rem;
+  width: 28px; height: 28px;
+  padding: 0;
   color: var(--gc-muted, #6d6554);
-  font-size: 1rem;
+  font-size: 1.3rem;
   line-height: 1;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 6px;
+  transition: background .12s, color .12s;
 }
-.compare-info-pop-close:hover { color: var(--gc-text, #201d16); }
-.compare-info-pop p { margin: .35rem 0; }
+.compare-info-pop-close:hover {
+  color: var(--gc-text, #201d16);
+  background: color-mix(in srgb, var(--gc-accent, #1d3557) 10%, transparent);
+}
+.compare-info-pop-content { padding: .85rem 1.1rem 1rem; }
+.compare-info-pop-row {
+  display: block;
+  margin-bottom: .75rem;
+}
+.compare-info-pop-row:last-child { margin-bottom: 0; }
+.compare-info-pop-label {
+  display: block;
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--gc-accent, #1d3557);
+  margin-bottom: .18rem;
+}
+.compare-info-pop-body {
+  display: block;
+  color: var(--gc-text, #201d16);
+}
+.compare-info-pop-desc {
+  margin: .5rem 0 0;
+  padding-top: .55rem;
+  border-top: 1px dashed var(--gc-border, #e2dbc6);
+  color: var(--gc-muted, #6d6554);
+  font-size: .82rem;
+}
+.compare-info-pop-stacks { margin-top: .6rem; }
 .compare-info-pop .compare-info-stack {
   display: inline-block;
-  font-size: .72rem;
+  font-size: .68rem;
   font-weight: 600;
   letter-spacing: .04em;
   text-transform: uppercase;
-  padding: .12rem .45rem;
+  padding: .14rem .5rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--gc-accent, #1d3557) 10%, transparent);
   color: var(--gc-accent, #1d3557);
   margin-right: .3rem; margin-bottom: .25rem;
 }
+.compare-info-pop-findings {
+  margin-top: .75rem;
+  padding-top: .55rem;
+  border-top: 1px dashed var(--gc-border, #e2dbc6);
+}
+.compare-info-pop-findings h6 {
+  margin: 0 0 .3rem;
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--gc-accent, #1d3557);
+}
 .compare-info-pop ul {
-  margin: .4rem 0 0; padding-left: 1.1rem;
+  margin: 0; padding-left: 1.1rem;
 }
 .compare-info-pop li { margin: .15rem 0; }
-.compare-info-pop .compare-info-pop-hint {
-  margin-top: .55rem;
-  padding-top: .45rem;
-  border-top: 1px dashed var(--gc-border, #e2dbc6);
-  color: var(--gc-muted, #6d6554);
-  font-size: .76rem;
-  font-style: italic;
-}
 
 .compare-empty-note {
   font-size: .82rem;
