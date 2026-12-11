@@ -74,6 +74,7 @@
         <!-- ── Tab 1: Overview ───────────────────────────────────────────── -->
         <div id="tab-overview" class="compare-tab-panel">
           <div id="compare-kpi-grid" class="compare-kpi-grid"></div>
+          <p id="compare-kpi-note" class="compare-kpi-note"></p>
           <div class="compare-chart-card compare-chart-full">
             <h3>Adoption Rate by Stack <span class="muted" style="font-weight:400;font-size:.8rem">(share of repos with any AI signal — <code>agentic_present</code>, 95% Wilson CI)</span></h3>
             <div class="compare-chart-wrap"><canvas id="chart-adoption-bars"></canvas></div>
@@ -81,7 +82,7 @@
           <div class="compare-chart-grid" style="margin-top:1.5rem">
             <div class="compare-chart-card">
               <h3>Adoption Depth <span class="muted" style="font-weight:400;font-size:.8rem">(level mix per stack)</span></h3>
-              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>adoption_level</code>: experimental → pervasive.</p>
+              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>adoption_level</code>: latent → pervasive. "Latent" = tooling present / branch or file evidence, no AI-authored commits yet.</p>
               <div class="compare-chart-wrap"><canvas id="chart-adoption-depth"></canvas></div>
             </div>
             <div class="compare-chart-card">
@@ -113,7 +114,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Multi-Agent Concentration</h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">How many distinct agent families co-exist per repo.</p>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">How many distinct named agent families co-exist per repo. The <code>Generic</code> catch-all is excluded so counts reflect real tool co-adoption.</p>
             <div class="compare-chart-wrap"><canvas id="chart-agent-concentration"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -250,6 +251,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Cumulative Agentic Repos per Country</h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Scoped to the committing cohort (AI-authored commits) — latent adopters are excluded because they lack a reliable adoption date.</p>
             <div class="compare-chart-wrap"><canvas id="chart-country-cumulative"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -261,7 +263,10 @@
 
         <!-- ── Tab 4: Time Series ────────────────────────────────────────── -->
         <div id="tab-time" class="compare-tab-panel" hidden>
-          <div class="compare-chart-card compare-chart-full">
+          <div class="compare-chart-card compare-chart-full" style="background:#fff9e6;border-left:4px solid #ffb74d">
+            <p style="margin:0;font-size:.85rem"><strong>Scope:</strong> timeline charts show the <strong>committing cohort</strong> only — repos where AI actually authored code. Latent adopters (tooling present, no AI commits yet) are excluded because they lack a reliable adoption date; across stacks that's 19–39% of the broad agentic cohort, and Go in particular would otherwise drop ~39% of its adopters silently. Headline adoption rates elsewhere in the dashboard still use the broad definition (<code>agentic_present</code>).</p>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>First AI Signal — Monthly Cohort <span class="muted" style="font-weight:400;font-size:.8rem">(adoption rate per month)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>first_signal_at</code>: when the earliest agent trace appeared on each repo.</p>
             <div class="compare-chart-wrap"><canvas id="chart-time-series"></canvas></div>
@@ -302,11 +307,13 @@
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Age-Delay Distribution <span class="muted" style="font-weight:400;font-size:.8rem">(how long after a repo was born did AI arrive?)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, agentic repos binned by the gap between their oldest scanned commit and their first AI signal. Grouped bars = % of each stack's agentic repos per bin, so corpus-size doesn't dominate. Complements Greenfield vs Retrofit (which uses coarser named buckets).</p>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.8rem;font-style:italic">Python is excluded: the detect-6 run missed the GitHub metadata enrichment pass, so <code>repo_created_at</code> is empty for all 45,376 Python rows. See <code>KNOWN_ISSUES.md</code>.</p>
             <div class="compare-chart-wrap" style="height:360px"><canvas id="chart-age-delay-hist"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Greenfield vs Retrofit <span class="muted" style="font-weight:400;font-size:.8rem">(gap: oldest scanned commit → first AI signal)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">A short gap means AI landed near the project's birth (greenfield). A long gap means it was retrofitted onto an older repo. Shares normalize to 100% within each stack.</p>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.8rem;font-style:italic">Python is excluded: the detect-6 run missed GitHub metadata enrichment, so <code>repo_created_at</code> is empty. See <code>KNOWN_ISSUES.md</code>.</p>
             <div class="compare-chart-wrap"><canvas id="chart-retrofit-greenfield"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -384,6 +391,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Agent Market Share Over Time (Top 7 Agents)</h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Scoped to the committing cohort (AI-authored commits) — latent adopters are excluded because they lack a reliable adoption date.</p>
             <div class="compare-chart-wrap"><canvas id="chart-agent-market-share"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -391,11 +399,16 @@
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">% of repos with the row agent that also have the column agent.</p>
             <div id="compare-cooccurrence-table"></div>
           </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption Rate by License <span class="muted" style="font-weight:400;font-size:.8rem">(per stack)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>license_spdx</code> (GitHub's SPDX identifier). Buckets: MIT and Apache-2.0 broken out individually (dominant permissive licences); GPL/AGPL/LGPL combined as <strong>Copyleft</strong>; BSD/MPL/ISC/Unlicense/etc. combined as <strong>Other Permissive</strong>; <strong>NOASSERTION</strong> = LICENSE file present but SPDX-unmappable (custom/truncated text); <strong>No License</strong> = no LICENSE file at all. Bars hidden when the stack × bucket sample falls below 30 repos; hover to see the suppressed sample size.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-license-adoption"></canvas></div>
+          </div>
 
           <!-- JS/TS-only composition (seed-phase lockfile / language / size stratum) -->
           <div id="compare-jsts-composition" style="margin-top:2rem" hidden>
             <h2 style="margin:1.5rem 0 .25rem;font-size:1.05rem">JS/TS Stack Composition <span class="muted" style="font-weight:400;font-size:.8rem">(seed-phase metadata; applies to the JS/TS stack only)</span></h2>
-            <p class="muted" style="margin:.1rem 0 1rem;font-size:.85rem">Reads <code>ecosystem_type</code>, <code>primary_language_detected</code>, and <code>size_stratum</code>, joined from the seed corpus. Bars with n&lt;30 are rendered faded; heatmap cells with n&lt;30 show the rate greyed out.</p>
+            <p class="muted" style="margin:.1rem 0 1rem;font-size:.85rem">Reads <code>ecosystem_type</code>, <code>primary_language</code>, and <code>size_stratum</code>, joined from the seed corpus. Bars with n&lt;30 are rendered faded; heatmap cells with n&lt;30 show the rate greyed out.</p>
             <div class="compare-chart-grid">
               <div class="compare-chart-card">
                 <h3>Adoption Rate by Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(lockfile detected at seed)</span></h3>
@@ -432,7 +445,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf35"></script>
+<script src="/static/compare.js?v=perf48"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -983,6 +996,13 @@
   color: var(--gc-muted, #6d6554);
   margin-top: .15rem;
 }
+.compare-kpi-note {
+  font-size: .82rem;
+  color: var(--gc-muted, #6d6554);
+  margin: -.5rem 0 1.5rem;
+}
+.compare-kpi-note strong { color: var(--gc-accent, #1d3557); }
+.compare-kpi-note:empty { display: none; }
 
 /* ── Heatmap tables ───────────────────────────────────────────────────────── */
 .compare-heatmap-scroll { overflow-x: auto; margin-top: .5rem; }

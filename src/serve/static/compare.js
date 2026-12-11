@@ -6,6 +6,19 @@
 "use strict";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
+// Cross-stack scan-window floor. The earliest detect-run date across all stacks
+// was 2026-11-15 (Python / Java / Rust); JS-TS ran ~2026-11-16; Go was rerun
+// 2026-12-05. To keep timeline/cumulative charts honest across stacks we cap
+// any row's first_signal_at to this floor — a row whose AI adoption was only
+// observable by Go's later scan is excluded from timeline aggregates so Go
+// doesn't appear to gain adopters that others never had a chance to detect.
+// See DESIGN_DECISIONS.md "Timeline cohort (H3 fix)" and the scan-parity note.
+const GLOBAL_SCAN_CUTOFF = "2026-11-15";
+function inScanWindow(r) {
+  const fs = r._first_signal_at || "";
+  return !fs || fs.slice(0, 10) <= GLOBAL_SCAN_CUTOFF;
+}
+
 const STACK_COLORS = {
   "TypeScript/JavaScript": "#F0A500",
   "Python":                "#3776AB",
@@ -48,6 +61,30 @@ const INCOME_MAP = {
   "Rwanda":"LIC","Uganda":"LIC","Mali":"LIC","Niger":"LIC",
   "Mozambique":"LIC","Madagascar":"LIC",
 };
+// License buckets. `NOASSERTION` is GitHub's "has a LICENSE file but we can't
+// map it to an SPDX ID" sentinel — kept separate so the chart distinguishes
+// "no license file" (blank) from "unidentifiable license text".
+const LICENSE_BUCKET_ORDER  = ["mit", "apache", "copyleft", "permissive_other", "noassertion", "none"];
+const LICENSE_BUCKET_LABELS = {
+  mit:             "MIT",
+  apache:          "Apache-2.0",
+  copyleft:        "Copyleft (GPL/AGPL/LGPL)",
+  permissive_other:"Other Permissive (BSD/MPL/ISC/…)",
+  noassertion:     "Unidentified (NOASSERTION)",
+  none:            "No License",
+};
+const _COPYLEFT = new Set(["GPL-3.0","GPL-2.0","AGPL-3.0","LGPL-3.0","LGPL-2.1","LGPL-2.0","GPL-1.0"]);
+const _PERMISSIVE_OTHER = new Set(["BSD-3-Clause","BSD-2-Clause","BSD-4-Clause","0BSD","MPL-2.0","ISC","Unlicense","CC0-1.0","MIT-0","Zlib","Artistic-2.0","BSL-1.0","WTFPL"]);
+function licenseBucket(spdx) {
+  const s = (spdx || "").trim();
+  if (!s) return "none";
+  if (s === "NOASSERTION") return "noassertion";
+  if (s === "MIT") return "mit";
+  if (s === "Apache-2.0") return "apache";
+  if (_COPYLEFT.has(s)) return "copyleft";
+  if (_PERMISSIVE_OTHER.has(s)) return "permissive_other";
+  return "permissive_other"; // long tail — ~1% of rows
+}
 const INCOME_ORDER  = ["HIC","UMIC","LMIC","LIC"];
 const INCOME_LABELS = {"HIC":"High Income","UMIC":"Upper-Middle","LMIC":"Lower-Middle","LIC":"Low Income"};
 const INCOME_LABEL_TO_CODE = {
@@ -359,6 +396,7 @@ let   filters = {
   menaMin:      5,
   topDensity:   12,
   hideClaude:   false,
+  hideGeneric:  false,
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -399,8 +437,8 @@ function parsePipeList(val) {
 }
 function toInt(v, fb) { const n = parseInt(v, 10); return isNaN(n) ? (fb == null ? null : fb) : n; }
 function toFloat(v) { const n = parseFloat(v); return isNaN(n) ? null : n; }
-const ADOPTION_DEPTH_ORDER   = ["none","experimental","limited","consistent","pervasive"];
-const ADOPTION_DEPTH_COLORS  = { none:"#E0E0E0", experimental:"#FFE082", limited:"#FFB74D", consistent:"#64B5F6", pervasive:"#1565C0" };
+const ADOPTION_DEPTH_ORDER   = ["none","latent","limited","consistent","pervasive"];
+const ADOPTION_DEPTH_COLORS  = { none:"#E0E0E0", latent:"#FFE082", limited:"#FFB74D", consistent:"#64B5F6", pervasive:"#1565C0" };
 const RECENCY_ORDER = ["≤7d","8–30d","31–90d","91–180d","180d+"];
 function recencyBucket(days) {
   if (days == null || isNaN(days) || days < 0) return null;
@@ -451,6 +489,17 @@ const COUNTRY_ALIASES = {
   "st. lucia": "Saint Lucia",
   "st. vincent and the grenadines": "Saint Vincent",
   "st. kitts and nevis": "Saint Kitts and Nevis",
+  "somalia, fed. rep.": "Somalia",
+  // Tiny territories without a World-Bank entry — raw ISO-3166 alpha-2 codes
+  // leak through in the `country` column. Mapped to display names here.
+  "aq": "Antarctica",
+  "re": "Réunion",
+  "pm": "Saint Pierre and Miquelon",
+  "cx": "Christmas Island",
+  "ax": "Åland Islands",
+  "gs": "South Georgia",
+  "mq": "Martinique",
+  "eh": "Western Sahara",
 };
 function getCountry(row) {
   const raw = (row.country || row.inferred_country || "").trim();
@@ -504,11 +553,15 @@ function enrichRow(row) {
   const country = getCountry(row);
   const lvl = (row.adoption_level || "").trim().toLowerCase();
   const aiPresent = String(row.agentic_present || "").trim().toLowerCase() === "true";
-  const agentsAll = parseAgents(row);
+  // H2 fix: a repo's agent lists only contribute to per-agent charts when
+  // the repo itself crossed the agentic_present threshold. Weak-evidence
+  // rows (e.g. Generic-only, `codex/*` branch without commits) keep their
+  // raw CSV values but don't pollute the dashboard's agent aggregations.
+  const agentsAll = aiPresent ? parseAgents(row) : [];
   const nonClaudeAgents = agentsAll.filter(a => !isClaudeAgent(a));
-  const primaryAgentOrig = (row.primary_agent || "").trim();
-  const currentAll = parsePipeList(row.current_agents);
-  const configuredAll = parsePipeList(row.configured_agents);
+  const primaryAgentOrig = aiPresent ? (row.primary_agent || "").trim() : "";
+  const currentAll = aiPresent ? parsePipeList(row.current_agents) : [];
+  const configuredAll = aiPresent ? parsePipeList(row.configured_agents) : [];
   // Headline "adoption" = any AI signal detected (agentic_present / has_signal).
   // The commit-ratio-based `commit_adoption` is retained in `_commit_adoption`
   // as an intensity axis (captured per-level in `_level`).
@@ -535,8 +588,13 @@ function enrichRow(row) {
     _non_claude_agents: nonClaudeAgents,
     _has_non_claude: nonClaudeAgents.length > 0,
     _is_claude_primary: isClaudeAgent(primaryAgentOrig),
-    _level:       ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : (lbl === "agentic" ? "limited" : "none"),
-    _level_orig:  ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : (lbl === "agentic" ? "limited" : "none"),
+    // Depth ladder: non-adopted → "none"; adopted but no commit-level activity
+    // (adoption_level=="none") → "latent"; else the commit-depth tier from
+    // the detect pipeline.
+    _level:       !adopted ? "none"
+                           : (lvl && lvl !== "none" && ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : "latent"),
+    _level_orig:  !adopted ? "none"
+                           : (lvl && lvl !== "none" && ADOPTION_DEPTH_ORDER.includes(lvl) ? lvl : "latent"),
     _current:        currentAll,
     _current_orig:   currentAll,
     _configured:     configuredAll,
@@ -544,6 +602,7 @@ function enrichRow(row) {
     _primary_agent:       primaryAgentOrig,
     _primary_agent_orig:  primaryAgentOrig,
     _agent_count:   toInt(row.agent_count, 0),
+    _agent_count_named: agentsAll.filter(a => a !== "Generic").length,
     _channels_count: toInt(row.channels_count, 0),
     _channels_fired: parsePipeList(row.channels_fired),
     _first_signal_days_ago: toInt(row.first_signal_days_ago, null),
@@ -551,14 +610,12 @@ function enrichRow(row) {
     _semantics: parsePipeList(row.evidence_semantics),
     _frameworks:  parsePipeList(row.frameworks).flatMap(x => x.split(";").map(s => s.trim()).filter(Boolean)),
     _categories:  parsePipeList(row.categories).flatMap(x => x.split(";").map(s => s.trim()).filter(Boolean)),
-    _typescript:  (row.typescript || "").trim().toLowerCase(),
-    _language:    ((row.typescript || "").trim().toLowerCase() === "yes" ? "TypeScript"
-                 : (row.typescript || "").trim().toLowerCase() === "no"  ? "JavaScript" : ""),
+    _language:    (row.primary_language || "").trim(),
     _monorepo:    (row.monorepo || "").trim(),
     _package_json_count: toInt(row.package_json_count, null),
     _has_agents_md: String(row.has_agents_md || "").toLowerCase() === "true",
     _is_archived:   String(row.is_archived   || "").toLowerCase() === "true",
-    _is_active_90d: String(row.is_active_last_90d || "").toLowerCase() === "true",
+    _is_active_90d: ["1","true"].includes(String(row.is_active_last_90d || "").toLowerCase()),
     _repo_age_days:          toInt(row.repo_age_days, null),
     _age_at_adoption_days:   toInt(row.age_at_adoption_days, null),
     _days_since_push:        toInt(row.days_since_push, null),
@@ -568,8 +625,9 @@ function enrichRow(row) {
     _size_kb:                toFloat(row.size_kb),
     _commits:                toFloat(row.commits),
     _ecosystem_type:         (row.ecosystem_type || "").trim().toLowerCase(),
-    _primary_language_detected: (row.primary_language_detected || "").trim(),
     _size_stratum:           (row.size_stratum || "").trim().toLowerCase(),
+    _license_spdx:           (row.license_spdx || "").trim(),
+    _license_bucket:         licenseBucket(row.license_spdx),
   });
 }
 
@@ -594,6 +652,10 @@ function getFilteredRows(onlyStacks) {
     if (!s.enriched) s.enriched = s.rows.map(enrichRow);
     for (const er of s.enriched) {
       er._stack = s.label;
+      // Scan-parity cutoff (option B): drop rows whose only evidence of adoption
+      // came from a later detect run than the cross-stack floor. Non-agentic rows
+      // (no first_signal_at) pass through — they remain in denominators.
+      if (!inScanWindow(er)) continue;
       if (filters.dateFrom && er._month && er._month < filters.dateFrom) continue;
       if (filters.dateTo   && er._month && er._month > filters.dateTo)   continue;
       // Per-stack sub-filters (framework/category/language/ecosystem — JS/TS only, real data)
@@ -1574,7 +1636,7 @@ function renderOverview() {
   const summary = stackLabels.map(lbl => {
     const rows = all.filter(r => (r._stack || r.stack) === lbl);
     const n    = rows.length;
-    const commitAg   = rows.filter(r => r._commit_adoption === "agentic" || r._commit_adoption === "ai_assisted").length;
+    const commitAg   = rows.filter(r => r._commit_adoption === "agentic").length;
     const pervasive  = rows.filter(r => r._level === "pervasive").length;
     const consistent = rows.filter(r => r._level === "consistent").length;
     const limited    = rows.filter(r => r._level === "limited").length;
@@ -1721,29 +1783,32 @@ function renderAgentsMdExclusionChart(all, stackLabels) {
 // ── Overview extras ───────────────────────────────────────────────────────────
 function renderKpiGrid(all) {
   const host = document.getElementById("compare-kpi-grid");
+  const noteHost = document.getElementById("compare-kpi-note");
   if (!host) return;
   const n = all.length;
-  if (!n) { host.innerHTML = ""; return; }
-  const aiPresent = all.filter(r => r._ai_present).length;
-  const commitAgentic = all.filter(r => r._commit_adoption === "agentic" || r._commit_adoption === "ai_assisted").length;
-  const multiAgent = all.filter(r => r._agent_count > 1).length;
+  if (!n) {
+    host.innerHTML = "";
+    if (noteHost) noteHost.innerHTML = "";
+    return;
+  }
+  const aiPresent     = all.filter(r => r._ai_present).length;
+  const commitAgentic = all.filter(r => r._commit_adoption === "agentic").length;
+  const latent        = aiPresent - commitAgentic;
+  const latentShare   = aiPresent ? latent / aiPresent * 100 : 0;
+  const multiAgent = all.filter(r => r._agent_count_named > 1).length;
   const authored = all.filter(r => toFloat(r.commit_ratio) > 0).length;
   const withCountry = all.filter(r => r._country).length;
   const avgChannels = all.reduce((s, r) => s + (r._channels_count || 0), 0) / n;
   const distinctPrimary = new Set(all.filter(r => r._primary_agent).map(r => r._primary_agent)).size;
-  const depthActive = !!(filters.adoptionLevels && filters.adoptionLevels.size);
-  const depthFlag = depthActive
-    ? ` <span class="muted" title="This KPI uses the commit_adoption column, which is not re-labeled by the sidebar Adoption-depth filter. The AI-signal present KPI above is.">⚠ ignores depth filter</span>`
-    : "";
   const kpis = [
-    { label: "Repos",             value: n.toLocaleString(),              sub: "in dataset" },
-    { label: "AI-signal present", value: pct(aiPresent / n),              sub: `${aiPresent.toLocaleString()} repos (agentic_present)` },
-    { label: "Commit-level agentic", value: pct(commitAgentic / n),       sub: `${commitAgentic.toLocaleString()} repos (commit_adoption)${depthFlag}` },
-    { label: "Multi-agent",       value: pct(multiAgent / n),             sub: `${multiAgent.toLocaleString()} repos ≥2 agents` },
-    { label: "Authored commits",  value: pct(authored / n),               sub: `${authored.toLocaleString()} repos with commit_ratio>0` },
-    { label: "Country-tagged",    value: pct(withCountry / n),            sub: `${withCountry.toLocaleString()} repos` },
-    { label: "Avg channels fired", value: avgChannels.toFixed(1),         sub: "out of 8" },
-    { label: "Agent families",    value: String(distinctPrimary),         sub: "distinct primaries" },
+    { label: "Broad adoption",     value: pct(aiPresent / n),              sub: `${aiPresent.toLocaleString()} of ${n.toLocaleString()} — any named AI-tool trace (<code>agentic_present</code>)` },
+    { label: "Committing cohort",  value: pct(commitAgentic / n),          sub: `${commitAgentic.toLocaleString()} of ${n.toLocaleString()} — AI authored commits (<code>commit_adoption</code>)` },
+    { label: "Repos",              value: n.toLocaleString(),              sub: "in dataset" },
+    { label: "Multi-agent",        value: pct(multiAgent / n),             sub: `${multiAgent.toLocaleString()} repos ≥2 named agents (Generic excluded)` },
+    { label: "Authored commits",   value: pct(authored / n),               sub: `${authored.toLocaleString()} repos with commit_ratio>0` },
+    { label: "Country-tagged",     value: pct(withCountry / n),            sub: `${withCountry.toLocaleString()} repos` },
+    { label: "Avg channels fired", value: avgChannels.toFixed(1),          sub: "out of 8" },
+    { label: "Agent families",     value: String(distinctPrimary),         sub: "distinct primaries" },
   ];
   host.innerHTML = kpis.map(k => `
     <div class="compare-kpi">
@@ -1751,6 +1816,11 @@ function renderKpiGrid(all) {
       <div class="compare-kpi-value">${k.value}</div>
       <div class="compare-kpi-sub">${k.sub}</div>
     </div>`).join("");
+  if (noteHost) {
+    noteHost.innerHTML = aiPresent
+      ? `<strong>${latentShare.toFixed(1)}% of broad adopters are latent</strong> — tooling set up or evidence of trial, but no AI-authored commits yet (${latent.toLocaleString()} repos). Timeline charts use the committing cohort because latent adopters lack a reliable adoption date.`
+      : "";
+  }
 }
 
 function renderAdoptionDepthChart(all, stackLabels) {
@@ -2021,7 +2091,8 @@ function renderAgentFamiliesTreemap(all) {
   // Count touches per agent across all stacks.
   const counts = {};
   all.forEach(r => r._agents.forEach(a => {
-    if (!a || a === "Generic" || a === "Rejected/noise") return;
+    if (!a || a === "Rejected/noise") return;
+    if (a === "Generic" && filters.hideGeneric) return;
     counts[a] = (counts[a] || 0) + 1;
   }));
   const tree = Object.entries(counts).map(([agent, n]) => {
@@ -2104,7 +2175,8 @@ function renderAdoptionPerAgent(all, stackLabels) {
   // Pick top agents by union across stacks (same convention as Top Agents chart).
   const totalCounts = {};
   all.forEach(r => r._agents.forEach(a => {
-    if (!a || a === "Generic" || a === "Rejected/noise") return;
+    if (!a || a === "Rejected/noise") return;
+    if (a === "Generic" && filters.hideGeneric) return;
     totalCounts[a] = (totalCounts[a] || 0) + 1;
   }));
   const agents = Object.entries(totalCounts)
@@ -2272,7 +2344,7 @@ function renderAgentLifecycleChart(all, stackLabels) {
       r._configured.forEach(a => { configuredCounts[a] = (configuredCounts[a] || 0) + 1; });
     });
     const topAgents = Object.entries(everCounts)
-      .filter(([a]) => a && a !== "Generic" && a !== "Rejected/noise")
+      .filter(([a]) => a && a !== "Rejected/noise" && !(a === "Generic" && filters.hideGeneric))
       .sort((a, b) => b[1] - a[1]).slice(0, topN).map(([a]) => a);
     if (!topAgents.length) return;
     const norm = isNormalized(id);
@@ -2310,7 +2382,7 @@ function renderAgentLifecycleChart(all, stackLabels) {
 function renderAgentConcentrationChart(all) {
   const th = getTheme();
   const id = "chart-agent-concentration";
-  const rows = all.filter(r => r._agent_count != null);
+  const rows = all.filter(r => r._agent_count_named != null);
   if (!rows.length) { destroyChart(id); return; }
   const norm = isNormalized(id);
   const buckets = ["0","1","2","3","4+"];
@@ -2320,8 +2392,8 @@ function renderAgentConcentrationChart(all) {
     const srows = rows.filter(r => (r._stack || r.stack) === lbl);
     stackTotal[lbl] = srows.length || 1;
     stackRaw[lbl] = buckets.map(b => b === "4+"
-      ? srows.filter(r => r._agent_count >= 4).length
-      : srows.filter(r => r._agent_count === parseInt(b, 10)).length);
+      ? srows.filter(r => r._agent_count_named >= 4).length
+      : srows.filter(r => r._agent_count_named === parseInt(b, 10)).length);
   });
   const datasets = stackLabels.map(lbl => ({
     label: lbl,
@@ -3158,7 +3230,9 @@ function renderGeography() {
   const geoWithDate = geo.filter(r => r._month);
   if (geoWithDate.length) {
     const topN = filters.cumulN;
-    const agentic = geoWithDate.filter(r => r._lbl === "agentic");
+    // H3: timeline scoped to committing cohort — repos with a reliable
+    // adoption date (AI-authored commits). Latent adopters are excluded.
+    const agentic = geoWithDate.filter(r => r._commit_adoption === "agentic" && inScanWindow(r));
     const ctryFreq = {};
     agentic.forEach(r => { ctryFreq[r._country] = (ctryFreq[r._country] || 0) + 1; });
     const topCtries = Object.entries(ctryFreq)
@@ -3447,6 +3521,7 @@ function renderTimeSeries() {
       { k: "pervasive",  l: "Pervasive",  v: m => rows.filter(r => r._month === m && r._level === "pervasive").length },
       { k: "consistent", l: "Consistent", v: m => rows.filter(r => r._month === m && r._level === "consistent").length },
       { k: "limited",    l: "Limited",    v: m => rows.filter(r => r._month === m && r._level === "limited").length },
+      { k: "latent",     l: "Latent",     v: m => rows.filter(r => r._month === m && r._level === "latent").length },
       { k: "none",       l: "No AI",      v: m => rows.filter(r => r._month === m && r._lbl === "none").length },
     ];
     const rawPerMonth = SEGS.map(s => ms.map(m => s.v(m)));
@@ -3556,7 +3631,8 @@ function renderTimeSeries() {
 function renderTopCountriesTimelineChart(all) {
   const id = "chart-top-countries-timeline";
   const th = getTheme();
-  const rows = all.filter(r => r._lbl === "agentic" && r._month && r._country);
+  // H3: committing cohort only — timelines need a reliable adoption date.
+  const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && r._country && inScanWindow(r));
   if (!rows.length) { destroyChart(id); return; }
   const topN = filters.topCountries || 10;
   const totals = {};
@@ -3601,7 +3677,7 @@ function renderTopCountriesTimelineChart(all) {
 function renderTopCountriesMonthlyChart(all) {
   const id = "chart-top-countries-monthly";
   const th = getTheme();
-  const rows = all.filter(r => r._lbl === "agentic" && r._month && r._country);
+  const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && r._country && inScanWindow(r));
   if (!rows.length) { destroyChart(id); return; }
   const topN = filters.topCountries || 10;
   const totals = {};
@@ -3643,7 +3719,7 @@ function renderTopCountriesMonthlyChart(all) {
 function renderMonthlyNewAdoptersChart(all, stackLabels) {
   const id = "chart-monthly-new-adopters";
   const th = getTheme();
-  const rows = all.filter(r => r._lbl === "agentic" && r._month);
+  const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && inScanWindow(r));
   if (!rows.length) { destroyChart(id); return; }
   const months = [...new Set(rows.map(r => r._month))].sort();
   const rawPerStack = stackLabels.map(lbl =>
@@ -3678,7 +3754,7 @@ function renderMonthlyNewAdoptersChart(all, stackLabels) {
 function renderCumulativeAdoptersChart(all, stackLabels) {
   const id = "chart-cumulative-adopters";
   const th = getTheme();
-  const rows = all.filter(r => r._lbl === "agentic" && r._month);
+  const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && inScanWindow(r));
   if (!rows.length) { destroyChart(id); return; }
   const months = [...new Set(rows.map(r => r._month))].sort();
   const rawPerStack = stackLabels.map(lbl => {
@@ -3754,7 +3830,7 @@ function renderAgeDelayHistogram(all, stackLabels) {
   if (!canvas) return;
   const th = getTheme();
   const rows = all
-    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at)
+    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at && inScanWindow(r))
     .map(r => ({ stack: r._stack || r.stack, days: parseIsoDays(r._oldest_commit_at, r._first_signal_at) }))
     .filter(r => r.days != null);
   if (!rows.length) { destroyChart("chart-age-delay-hist"); return; }
@@ -3803,7 +3879,7 @@ function renderRetrofitVsGreenfieldChart(all, stackLabels) {
   // Short gap = AI landed near project birth (greenfield); long gap = added much later.
   const th = getTheme();
   const rows = all
-    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at)
+    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at && inScanWindow(r))
     .map(r => Object.assign({}, r, { _gap_days: parseIsoDays(r._oldest_commit_at, r._first_signal_at) }))
     .filter(r => r._gap_days != null);
   if (!rows.length) { destroyChart("chart-retrofit-greenfield"); return; }
@@ -3885,13 +3961,13 @@ function renderAuthoredDepthChart(all, stackLabels) {
 function renderAgentEmergenceChart(all) {
   const id = "chart-agent-emergence";
   const th = getTheme();
-  const rows = all.filter(r => r._lbl === "agentic" && r._month && r._primary_agent);
+  const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && r._primary_agent && inScanWindow(r));
   if (!rows.length) { destroyChart(id); return; }
   const months = [...new Set(rows.map(r => r._month))].sort();
   const counts = {};
   rows.forEach(r => { counts[r._primary_agent] = (counts[r._primary_agent] || 0) + 1; });
   const topAgents = Object.entries(counts)
-    .filter(([a]) => a && a !== "Generic")
+    .filter(([a]) => a && !(a === "Generic" && filters.hideGeneric))
     .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([a]) => a);
   const rawPerAgent = topAgents.map(agent => {
     let cum = 0;
@@ -4236,7 +4312,8 @@ function renderDepth() {
   }
 
   // Agent market share over time (already percent-based)
-  const dated = all.filter(r => r._lbl === "agentic" && r._month);
+  // H3: committing cohort only — timelines need a reliable adoption date.
+  const dated = all.filter(r => r._commit_adoption === "agentic" && r._month && inScanWindow(r));
   if (dated.length) {
     const globalCounts = {};
     dated.forEach(r => r._agents.forEach(a => { globalCounts[a] = (globalCounts[a] || 0) + 1; }));
@@ -4293,8 +4370,55 @@ function renderDepth() {
     }, "Agent ↓ / Agent →", "");
   }
 
+  // License adoption chart — cross-stack
+  renderLicenseAdoption(all, stackLabels);
+
   // JS/TS-only composition section (seed-phase lockfile / language / stratum).
   renderJstsComposition(all);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// LICENSE ADOPTION — adoption rate per license bucket per stack
+// ══════════════════════════════════════════════════════════════════════════════
+const MIN_LICENSE_SAMPLE = 30;
+function renderLicenseAdoption(all, stackLabels) {
+  const th = getTheme();
+  if (!document.getElementById("chart-license-adoption")) return;
+  const labels = LICENSE_BUCKET_ORDER.map(k => LICENSE_BUCKET_LABELS[k]);
+  const datasets = stackLabels.map(lbl => {
+    const rows = all.filter(r => (r._stack || r.stack) === lbl);
+    const ns = LICENSE_BUCKET_ORDER.map(b => rows.filter(r => r._license_bucket === b).length);
+    const data = LICENSE_BUCKET_ORDER.map((b, i) => {
+      if (ns[i] < MIN_LICENSE_SAMPLE) return null;
+      const g = rows.filter(r => r._license_bucket === b);
+      return g.filter(r => r._adopted).length / g.length * 100;
+    });
+    return {
+      label: lbl,
+      data,
+      _n: ns,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl), borderWidth: 1, borderRadius: 3,
+    };
+  });
+  mkChart("chart-license-adoption", "bar", { labels, datasets }, commonOpts({
+    plugins: {
+      legend: { labels: { color: th.text, font: { size: 11 } } },
+      tooltip: { callbacks: { label: ctx => {
+        const n = ctx.dataset._n[ctx.dataIndex] || 0;
+        const v = ctx.parsed.y;
+        if (v == null) {
+          if (n === 0) return `${ctx.dataset.label}: no repos in this bucket`;
+          return `${ctx.dataset.label}: hidden — n=${n} below floor of ${MIN_LICENSE_SAMPLE}`;
+        }
+        return `${ctx.dataset.label}: ${v.toFixed(1)}%  (n=${n.toLocaleString()})`;
+      } } },
+    },
+    scales: {
+      x: { ticks: { color: th.text, font: { size: 10 } }, grid: { color: th.grid } },
+      y: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Adoption rate (% agentic)", color: th.text } },
+    },
+  }));
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -4304,7 +4428,7 @@ function renderJstsComposition(all) {
   const host = document.getElementById("compare-jsts-composition");
   if (!host) return;
   const stacksWithJstsCols = new Set(
-    all.filter(r => r._ecosystem_type || r._primary_language_detected || r._size_stratum)
+    all.filter(r => r._ecosystem_type || r._language || r._size_stratum)
        .map(r => r._stack || r.stack)
        .filter(Boolean)
   );
@@ -4315,7 +4439,7 @@ function renderJstsComposition(all) {
 
   renderJstsBar(rows, "chart-jsts-ecosystem", r => r._ecosystem_type,
     ["npm","pnpm","npm_no_lock","vanilla","yarn","deno","bun","unknown"]);
-  renderJstsBar(rows, "chart-jsts-language", r => r._primary_language_detected,
+  renderJstsBar(rows, "chart-jsts-language", r => r._language,
     ["TypeScript","JavaScript"]);
   renderJstsBar(rows, "chart-jsts-size-stratum", r => r._size_stratum,
     ["small","medium","large"]);
@@ -4374,7 +4498,7 @@ function renderJstsLangEcoHeatmap(rows) {
   const cell = {};
   langs.forEach(l => { cell[l] = {}; ecos.forEach(e => { cell[l][e] = { n: 0, adopted: 0 }; }); });
   rows.forEach(r => {
-    const l = r._primary_language_detected;
+    const l = r._language;
     const e = r._ecosystem_type;
     if (!langs.includes(l) || !ecos.includes(e)) return;
     cell[l][e].n++;
@@ -4467,9 +4591,8 @@ function buildSidebar() {
         catList.split("|").flatMap(x => x.split(";")).map(x => x.trim()).filter(Boolean)
           .forEach(c => cat.add(c));
       }
-      const ts = (r.typescript || "").trim().toLowerCase();
-      if (ts === "yes") lang.add("TypeScript");
-      else if (ts === "no") lang.add("JavaScript");
+      const pl = (r.primary_language || "").trim();
+      if (pl) lang.add(pl);
       const e = (r.ecosystem_type || "").trim().toLowerCase();
       if (e) eco.add(e);
     });
@@ -4595,6 +4718,10 @@ function buildSidebar() {
       <input type="checkbox" id="sf-hide-claude"${filters.hideClaude ? " checked" : ""}> Hide Claude globally
     </label>
     <p class="muted" style="font-size:.75rem;margin:.25rem 0 0">Reveals the shape of adoption without the dominant agent. Time-series dates can't be perfectly re-attributed; repos whose only agent was Claude fall out naturally.</p>
+    <label class="compare-filter-row" title="Removes the Generic 'unidentified AI' bucket from agent charts.">
+      <input type="checkbox" id="sf-hide-generic"${filters.hideGeneric ? " checked" : ""}> Hide Generic
+    </label>
+    <p class="muted" style="font-size:.75rem;margin:.25rem 0 0">Generic marks repos where AI assistance was detected but the specific tool couldn't be identified (e.g. unlabelled commit trailers, AGENTS.md without a vendor name).</p>
   </div>`;
 
   // ── Min repos per country ──────────────────────────────────────────────
@@ -4647,6 +4774,11 @@ function buildSidebar() {
   const hideClaudeEl = document.getElementById("sf-hide-claude");
   if (hideClaudeEl) hideClaudeEl.addEventListener("change", () => {
     filters.hideClaude = hideClaudeEl.checked;
+    scheduleRender();
+  });
+  const hideGenericEl = document.getElementById("sf-hide-generic");
+  if (hideGenericEl) hideGenericEl.addEventListener("change", () => {
+    filters.hideGeneric = hideGenericEl.checked;
     scheduleRender();
   });
   const archEl = document.getElementById("sf-archived");

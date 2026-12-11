@@ -3,7 +3,7 @@
 Joins the existing integrated CSV with ``stacks_data/JS-TS/repo_frameworks.csv``
 on ``full_name``. Drops the fabricated ``ecosystem`` and ``framework_hints``
 columns, and adds the real framework columns derived from package.json scans:
-``frameworks``, ``categories``, ``typescript``, ``monorepo``, ``package_json_count``.
+``frameworks``, ``categories``, ``monorepo``, ``package_json_count``.
 
 Writes a new dated file to ``integrated_datasets/`` — does NOT overwrite
 the input.
@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 DROP_COLUMNS = {"ecosystem", "framework_hints"}
-ADD_COLUMNS = ["frameworks", "categories", "typescript", "monorepo", "package_json_count"]
+ADD_COLUMNS = ["frameworks", "categories", "monorepo", "package_json_count"]
 
 
 def load_frameworks(path: Path) -> dict[str, dict[str, str]]:
@@ -38,7 +38,6 @@ def load_frameworks(path: Path) -> dict[str, dict[str, str]]:
             out[fn] = {
                 "frameworks": (row.get("frameworks") or "").strip(),
                 "categories": (row.get("categories") or "").strip(),
-                "typescript": (row.get("typescript") or "").strip(),
                 "monorepo": (row.get("monorepo") or "").strip(),
                 "package_json_count": (row.get("package_json_count") or "").strip(),
             }
