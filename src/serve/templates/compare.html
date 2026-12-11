@@ -11,7 +11,7 @@
   <div id="compare-upload-area">
     <div id="compare-dropzone" class="compare-dropzone" role="button" tabindex="0" aria-label="Drop CSV files here or click to browse">
       <p class="compare-dropzone-label">Drop CSV files here or <label for="compare-file-input" class="compare-browse-link">browse</label></p>
-      <p class="muted compare-dropzone-hint">Each file = one stack. Files need <code>commit_adoption</code> (or <code>adoption_level</code>) and optionally <code>stack</code>, <code>country</code>, <code>agents_found</code>, <code>created_at</code>, <code>stars</code>, <code>commit_ratio</code>.</p>
+      <p class="muted compare-dropzone-hint">Each file = one stack. Files need <code>commit_adoption</code> (or <code>adoption_level</code>) and optionally <code>stack</code>, <code>country</code>, <code>agents_found</code>, <code>repo_created_at</code>, <code>stars</code>, <code>commit_ratio</code>.</p>
       <input id="compare-file-input" type="file" accept=".csv" multiple hidden>
     </div>
 
@@ -305,21 +305,19 @@
             <div class="compare-chart-wrap"><canvas id="chart-cumulative-adopters"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Age-Delay Distribution <span class="muted" style="font-weight:400;font-size:.8rem">(how long after a repo was born did AI arrive?)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, agentic repos binned by the gap between their oldest scanned commit and their first AI signal. Grouped bars = % of each stack's agentic repos per bin, so corpus-size doesn't dominate. Complements Greenfield vs Retrofit (which uses coarser named buckets).</p>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.8rem;font-style:italic">Python is excluded: the detect-6 run missed the GitHub metadata enrichment pass, so <code>repo_created_at</code> is empty for all 45,376 Python rows. See <code>KNOWN_ISSUES.md</code>.</p>
-            <div class="compare-chart-wrap" style="height:360px"><canvas id="chart-age-delay-hist"></canvas></div>
-          </div>
-          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Greenfield vs Retrofit <span class="muted" style="font-weight:400;font-size:.8rem">(gap: oldest scanned commit → first AI signal)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">A short gap means AI landed near the project's birth (greenfield). A long gap means it was retrofitted onto an older repo. Shares normalize to 100% within each stack.</p>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.8rem;font-style:italic">Python is excluded: the detect-6 run missed GitHub metadata enrichment, so <code>repo_created_at</code> is empty. See <code>KNOWN_ISSUES.md</code>.</p>
-            <div class="compare-chart-wrap"><canvas id="chart-retrofit-greenfield"></canvas></div>
-          </div>
-          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Adoption Momentum <span class="muted" style="font-weight:400;font-size:.8rem">(cumulative lookback windows)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, the share of its agentic repos whose first AI signal fell inside each lookback window. Steeper left-to-right rise = older, more mature adoption; flatter = recent push.</p>
             <div class="compare-chart-wrap"><canvas id="chart-adoption-momentum"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Time from Repo Creation to First AI Signal <span class="muted" style="font-weight:400;font-size:.8rem">(distribution per stack)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack's agentic repos, distribution of the gap between <em>repo creation on GitHub</em> and the first AI signal. Measures how early in a repo's GitHub life AI adoption happens — not true project birth (imported/migrated repos appear younger than they are).</p>
+            <div class="compare-chart-wrap"><canvas id="chart-age-delay-hist"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Greenfield vs Retrofit Adoption <span class="muted" style="font-weight:400;font-size:.8rem">(repo-creation anchor, 100% stacked)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Same gap as above, bucketed. Greenfield = AI landed within a week of repo creation on GitHub; Retrofit = adopted a year or more later. Compares each stack's adoption timing profile.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-retrofit-greenfield"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>AI-Authored Commit Depth per Stack <span class="muted" style="font-weight:400;font-size:.8rem">(100% stacked)</span></h3>
@@ -408,25 +406,14 @@
           <!-- JS/TS-only composition (seed-phase lockfile / language / size stratum) -->
           <div id="compare-jsts-composition" style="margin-top:2rem" hidden>
             <h2 style="margin:1.5rem 0 .25rem;font-size:1.05rem">JS/TS Stack Composition <span class="muted" style="font-weight:400;font-size:.8rem">(seed-phase metadata; applies to the JS/TS stack only)</span></h2>
-            <p class="muted" style="margin:.1rem 0 1rem;font-size:.85rem">Reads <code>ecosystem_type</code>, <code>primary_language</code>, and <code>size_stratum</code>, joined from the seed corpus. Bars with n&lt;30 are rendered faded; heatmap cells with n&lt;30 show the rate greyed out.</p>
-            <div class="compare-chart-grid">
-              <div class="compare-chart-card">
-                <h3>Adoption Rate by Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(lockfile detected at seed)</span></h3>
-                <div class="compare-chart-wrap"><canvas id="chart-jsts-ecosystem"></canvas></div>
-              </div>
-              <div class="compare-chart-card">
-                <h3>Adoption Rate by Primary Language <span class="muted" style="font-weight:400;font-size:.8rem">(TypeScript · JavaScript)</span></h3>
-                <div class="compare-chart-wrap"><canvas id="chart-jsts-language"></canvas></div>
-              </div>
+            <p class="muted" style="margin:.1rem 0 1rem;font-size:.85rem">Reads <code>ecosystem_type</code> and <code>size_stratum</code>, joined from the seed corpus. Bars with n&lt;30 are rendered faded.</p>
+            <div class="compare-chart-card compare-chart-full">
+              <h3>Adoption Rate by Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(lockfile detected at seed)</span></h3>
+              <div class="compare-chart-wrap"><canvas id="chart-jsts-ecosystem"></canvas></div>
             </div>
             <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
               <h3>Adoption Rate by Seed Size Stratum <span class="muted" style="font-weight:400;font-size:.8rem">(small · medium · large)</span></h3>
               <div class="compare-chart-wrap"><canvas id="chart-jsts-size-stratum"></canvas></div>
-            </div>
-            <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-              <h3>Language × Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(adoption rate per cell)</span></h3>
-              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Cells with n&lt;30 are shown greyed out.</p>
-              <div id="compare-jsts-lang-eco-heatmap"></div>
             </div>
           </div>
         </div>
@@ -445,7 +432,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf48"></script>
+<script src="/static/compare.js?v=perf51"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */

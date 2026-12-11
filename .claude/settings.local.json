@@ -98,7 +98,8 @@
       "Bash(git -C /Users/mano/Desktop/e2e-tool ls-files integrated_datasets/ local_files/)",
       "Bash(git -C /Users/mano/Desktop/e2e-tool ls-files local_files/)",
       "Bash(git -C /Users/mano/Desktop/e2e-tool rev-parse --abbrev-ref HEAD)",
-      "Bash(git -C /Users/mano/Desktop/e2e-tool branch --show-current)"
+      "Bash(git -C /Users/mano/Desktop/e2e-tool branch --show-current)",
+      "Bash(git check-ignore *)"
     ]
   }
 }
