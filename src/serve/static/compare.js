@@ -508,7 +508,7 @@ function getCountry(row) {
   return alias || raw;
 }
 function getMonth(row) {
-  const d = (row.repo_created_at || row.created_at || row.first_signal_at || "").trim().slice(0, 7);
+  const d = (row.repo_created_at || "").trim().slice(0, 7);
   return d.length === 7 ? d : null;
 }
 function getAIDensity(row) {
@@ -610,8 +610,6 @@ function enrichRow(row) {
     _semantics: parsePipeList(row.evidence_semantics),
     _frameworks:  parsePipeList(row.frameworks).flatMap(x => x.split(";").map(s => s.trim()).filter(Boolean)),
     _categories:  parsePipeList(row.categories).flatMap(x => x.split(";").map(s => s.trim()).filter(Boolean)),
-    _language:    (row.primary_language || "").trim(),
-    _monorepo:    (row.monorepo || "").trim(),
     _package_json_count: toInt(row.package_json_count, null),
     _has_agents_md: String(row.has_agents_md || "").toLowerCase() === "true",
     _is_archived:   String(row.is_archived   || "").toLowerCase() === "true",
@@ -620,7 +618,7 @@ function enrichRow(row) {
     _age_at_adoption_days:   toInt(row.age_at_adoption_days, null),
     _days_since_push:        toInt(row.days_since_push, null),
     _first_signal_at:        (row.first_signal_at || "").trim(),
-    _oldest_commit_at:       (row.oldest_scanned_commit_at || row.repo_created_at || "").trim(),
+    _repo_created_at:        (row.repo_created_at || "").trim(),
     _authored_by_agent:      row.authored_commits_by_agent || "",
     _size_kb:                toFloat(row.size_kb),
     _commits:                toFloat(row.commits),
@@ -647,7 +645,6 @@ function getFilteredRows(onlyStacks) {
     const sub = filters.perStackSub[s.label] || {};
     const fwFilter   = sub.framework  && sub.framework.size  ? sub.framework  : null;
     const catFilter  = sub.category   && sub.category.size   ? sub.category   : null;
-    const langFilter = sub.language   && sub.language.size   ? sub.language   : null;
     const ecoFilter  = sub.ecosystem  && sub.ecosystem.size  ? sub.ecosystem  : null;
     if (!s.enriched) s.enriched = s.rows.map(enrichRow);
     for (const er of s.enriched) {
@@ -666,9 +663,6 @@ function getFilteredRows(onlyStacks) {
       if (catFilter) {
         if (!er._categories.length) continue;
         if (!er._categories.some(c => catFilter.has(c))) continue;
-      }
-      if (langFilter) {
-        if (!er._language || !langFilter.has(er._language)) continue;
       }
       if (ecoFilter) {
         if (!er._ecosystem_type || !ecoFilter.has(er._ecosystem_type)) continue;
@@ -1191,17 +1185,17 @@ const CHART_INFO = {
     title: "Cumulative Agentic Repos per Stack",
     desc: "Running total of agentic repos by stack. Steeper curve = faster accumulation. Toggle % to compare growth shape (each stack normalised to its own final).",
   },
-  "chart-age-delay-hist": {
-    title: "Age-Delay Distribution",
-    desc: "For each stack, histogram of the gap between a repo's oldest scanned commit and its first AI signal. Bars show the share of each stack's agentic repos in each bin, so corpus-size differences don't distort the shape.",
-  },
-  "chart-retrofit-greenfield": {
-    title: "Greenfield vs Retrofit",
-    desc: "Gap from the repo's oldest known commit (or creation date when scanned-commit history is unavailable) to the first AI signal. Short gap = AI landed near the project's birth (greenfield); long gap = retrofit onto an older repo.",
-  },
   "chart-adoption-momentum": {
     title: "Adoption Momentum",
     desc: "For each stack, the share of agentic repos whose first AI signal fell inside each lookback window. Steeper rise = older, more mature adoption; flatter = recent push.",
+  },
+  "chart-age-delay-hist": {
+    title: "Time from Repo Creation to First AI Signal",
+    desc: "For each stack's agentic repos, distribution of the gap between repo creation on GitHub and the first AI signal. Measures how early in a repo's GitHub life AI adoption happens.",
+  },
+  "chart-retrofit-greenfield": {
+    title: "Greenfield vs Retrofit Adoption",
+    desc: "Same gap as above, bucketed. Greenfield = AI landed within a week of repo creation; Retrofit = adopted a year or more after repo creation on GitHub.",
   },
   "chart-authored-depth": {
     title: "AI-Authored Commit Depth per Stack",
@@ -2430,7 +2424,7 @@ function renderToolLoyaltyChart(all, stackLabels) {
   const SEG_LABELS = ["Loyal (1 tool)","Dabbling (2)","Mixed (3)","Polyglot (4+)"];
   const SEG_COLORS = ["#2a9d8f","#e9c46a","#f4a261","#e76f51"];
   buildCompareSlots("compare-tool-loyalty-stacks", stackLabels, (id, lbl) => {
-    const agentic = all.filter(r => (r._stack || r.stack) === lbl && r._lbl === "agentic");
+    const agentic = all.filter(r => (r._stack || r.stack) === lbl && r._lbl === "agentic" && r._agents.length > 0);
     if (!agentic.length) return;
     const n = agentic.length;
     const data = [
@@ -2463,7 +2457,7 @@ function renderAgentDiversityChart(all, stackLabels) {
   const th = getTheme();
   const host = document.getElementById("chart-agent-diversity");
   if (!host) return;
-  const agenticAll = all.filter(r => r._lbl === "agentic");
+  const agenticAll = all.filter(r => r._lbl === "agentic" && r._agents.length > 0);
   const globalAgents = new Set(); agenticAll.forEach(r => r._agents.forEach(a => globalAgents.add(a)));
   const globalTotal = globalAgents.size || 1;
   const perStack = stackLabels.map(lbl => {
@@ -3619,9 +3613,9 @@ function renderTimeSeries() {
   renderRecencyDepthChart(all, stackLabels);
   renderMonthlyNewAdoptersChart(all, stackLabels);
   renderCumulativeAdoptersChart(all, stackLabels);
+  renderAdoptionMomentumChart(all, stackLabels);
   renderAgeDelayHistogram(all, stackLabels);
   renderRetrofitVsGreenfieldChart(all, stackLabels);
-  renderAdoptionMomentumChart(all, stackLabels);
   renderAuthoredDepthChart(all, stackLabels);
   renderTopCountriesTimelineChart(all);
   renderTopCountriesMonthlyChart(all);
@@ -3825,14 +3819,15 @@ function ageDelayBinIndex(days) {
   }
   return AGE_DELAY_BINS.length - 1;
 }
+
 function renderAgeDelayHistogram(all, stackLabels) {
   const canvas = document.getElementById("chart-age-delay-hist");
   if (!canvas) return;
   const th = getTheme();
   const rows = all
-    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at && inScanWindow(r))
-    .map(r => ({ stack: r._stack || r.stack, days: parseIsoDays(r._oldest_commit_at, r._first_signal_at) }))
-    .filter(r => r.days != null);
+    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._repo_created_at && inScanWindow(r))
+    .map(r => ({ stack: r._stack || r.stack, days: parseIsoDays(r._repo_created_at, r._first_signal_at) }))
+    .filter(r => r.days != null && r.days >= 0);
   if (!rows.length) { destroyChart("chart-age-delay-hist"); return; }
   const datasets = stackLabels.map(lbl => {
     const srows = rows.filter(r => r.stack === lbl);
@@ -3868,20 +3863,18 @@ function renderAgeDelayHistogram(all, stackLabels) {
       },
     },
     scales: {
-      x: { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Delay between repo birth and first AI signal", color: th.text } },
+      x: { ticks: { color: th.text }, grid: { color: th.grid }, title: { display: true, text: "Gap between repo creation and first AI signal", color: th.text } },
       y: { ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Share of stack's agentic repos", color: th.text } },
     },
   }));
 }
 
 function renderRetrofitVsGreenfieldChart(all, stackLabels) {
-  // "Greenfield vs Retrofit" = time from oldest scanned commit to first AI signal.
-  // Short gap = AI landed near project birth (greenfield); long gap = added much later.
   const th = getTheme();
   const rows = all
-    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._oldest_commit_at && inScanWindow(r))
-    .map(r => Object.assign({}, r, { _gap_days: parseIsoDays(r._oldest_commit_at, r._first_signal_at) }))
-    .filter(r => r._gap_days != null);
+    .filter(r => r._lbl === "agentic" && r._first_signal_at && r._repo_created_at && inScanWindow(r))
+    .map(r => Object.assign({}, r, { _gap_days: parseIsoDays(r._repo_created_at, r._first_signal_at) }))
+    .filter(r => r._gap_days != null && r._gap_days >= 0);
   if (!rows.length) { destroyChart("chart-retrofit-greenfield"); return; }
   const BUCKET_COLORS = ["#2a9d8f","#8ecae6","#e9c46a","#f4a261","#6c757d"];
   const datasets = RETROFIT_BUCKETS.map((b, i) => ({
@@ -4428,7 +4421,7 @@ function renderJstsComposition(all) {
   const host = document.getElementById("compare-jsts-composition");
   if (!host) return;
   const stacksWithJstsCols = new Set(
-    all.filter(r => r._ecosystem_type || r._language || r._size_stratum)
+    all.filter(r => r._ecosystem_type || r._size_stratum)
        .map(r => r._stack || r.stack)
        .filter(Boolean)
   );
@@ -4439,11 +4432,8 @@ function renderJstsComposition(all) {
 
   renderJstsBar(rows, "chart-jsts-ecosystem", r => r._ecosystem_type,
     ["npm","pnpm","npm_no_lock","vanilla","yarn","deno","bun","unknown"]);
-  renderJstsBar(rows, "chart-jsts-language", r => r._language,
-    ["TypeScript","JavaScript"]);
   renderJstsBar(rows, "chart-jsts-size-stratum", r => r._size_stratum,
     ["small","medium","large"]);
-  renderJstsLangEcoHeatmap(rows);
 }
 
 function renderJstsBar(rows, canvasId, keyFn, order) {
@@ -4490,27 +4480,6 @@ function renderJstsBar(rows, canvasId, keyFn, order) {
       y: { ticks: { color: th.text, font: { size: 11 } }, grid: { display: false } },
     },
   }));
-}
-
-function renderJstsLangEcoHeatmap(rows) {
-  const langs = ["TypeScript","JavaScript"];
-  const ecos  = ["npm","pnpm","npm_no_lock","vanilla","yarn","deno","bun"];
-  const cell = {};
-  langs.forEach(l => { cell[l] = {}; ecos.forEach(e => { cell[l][e] = { n: 0, adopted: 0 }; }); });
-  rows.forEach(r => {
-    const l = r._language;
-    const e = r._ecosystem_type;
-    if (!langs.includes(l) || !ecos.includes(e)) return;
-    cell[l][e].n++;
-    if (r._adopted) cell[l][e].adopted++;
-  });
-  buildHeatmapTable("compare-jsts-lang-eco-heatmap", langs, ecos, (l, e) => {
-    const c = cell[l][e];
-    if (!c || !c.n) return { val: null, label: "—" };
-    if (c.n < 30) return { val: null, label: `<span class="muted">${(c.adopted/c.n*100).toFixed(0)}%<br><small>n=${c.n}</small></span>` };
-    const val = c.adopted / c.n * 100;
-    return { val, label: `${val.toFixed(1)}%<br><small>n=${c.n.toLocaleString()}</small>` };
-  }, "Language ↓ / Ecosystem →", "");
 }
 
 function renderSemanticsCoverageChart(all, stackLabels) {
@@ -4579,7 +4548,7 @@ function buildSidebar() {
   const stackFacets = {};
   stacks.forEach(s => {
     const fwCount = new Map(); const cat = new Set();
-    const lang = new Set(); const eco = new Set();
+    const eco = new Set();
     s.rows.forEach(r => {
       const fwList = (r.frameworks || "").trim();
       if (fwList) {
@@ -4591,16 +4560,13 @@ function buildSidebar() {
         catList.split("|").flatMap(x => x.split(";")).map(x => x.trim()).filter(Boolean)
           .forEach(c => cat.add(c));
       }
-      const pl = (r.primary_language || "").trim();
-      if (pl) lang.add(pl);
       const e = (r.ecosystem_type || "").trim().toLowerCase();
       if (e) eco.add(e);
     });
     const topFw = [...fwCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
     stackFacets[s.label] = {
-      frameworks: topFw,                           // [[name, count], ...] top 10
+      frameworks: topFw,
       categories: [...cat].sort(),
-      languages:  [...lang].sort(),
       ecosystems: [...eco].sort(),
     };
   });
@@ -4621,19 +4587,12 @@ function buildSidebar() {
   allStacks.forEach(lbl => {
     const checked = !filters.selectedStacks || filters.selectedStacks.has(lbl);
     const col = stackColorForLabel(lbl);
-    const facets = stackFacets[lbl] || { frameworks: [], categories: [], languages: [], ecosystems: [] };
+    const facets = stackFacets[lbl] || { frameworks: [], categories: [], ecosystems: [] };
     const sub = filters.perStackSub[lbl] || {};
     html += `<label class="compare-filter-row"><input type="checkbox" class="sf-stack" value="${escHtml(lbl)}"${checked ? " checked" : ""}><span class="compare-stack-dot" style="background:${col}"></span>${escHtml(lbl)}</label>`;
-    const hasAny = facets.categories.length || facets.frameworks.length || facets.languages.length || facets.ecosystems.length;
+    const hasAny = facets.categories.length || facets.frameworks.length || facets.ecosystems.length;
     if (hasAny) {
-      html += `<details class="compare-nested-group"><summary>↳ narrow by framework/scope/language/ecosystem</summary>`;
-      if (facets.languages.length) {
-        html += `<div class="compare-nested-label">Language</div>`;
-        facets.languages.forEach(l => {
-          const isSel = sub.language && sub.language.has(l);
-          html += `<label class="compare-filter-row compare-nested-row"><input type="checkbox" class="sf-substack" data-stack="${escHtml(lbl)}" data-kind="language" value="${escHtml(l)}"${isSel ? " checked" : ""}> ${escHtml(l)}</label>`;
-        });
-      }
+      html += `<details class="compare-nested-group"><summary>↳ narrow by framework/scope/ecosystem</summary>`;
       if (facets.ecosystems.length) {
         html += `<div class="compare-nested-label">Ecosystem</div>`;
         facets.ecosystems.forEach(e => {
