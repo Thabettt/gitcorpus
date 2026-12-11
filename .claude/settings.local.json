@@ -92,7 +92,13 @@
       "Bash(lsof -nP -iTCP:8000 -sTCP:LISTEN)",
       "Bash(kill 62949)",
       "Bash(git ls-files *)",
-      "Bash(git rm *)"
+      "Bash(git rm *)",
+      "Bash(python3 full_audit.py)",
+      "Bash(echo \"---EXIT=$?---\")",
+      "Bash(git -C /Users/mano/Desktop/e2e-tool ls-files integrated_datasets/ local_files/)",
+      "Bash(git -C /Users/mano/Desktop/e2e-tool ls-files local_files/)",
+      "Bash(git -C /Users/mano/Desktop/e2e-tool rev-parse --abbrev-ref HEAD)",
+      "Bash(git -C /Users/mano/Desktop/e2e-tool branch --show-current)"
     ]
   }
 }

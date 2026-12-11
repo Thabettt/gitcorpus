@@ -81,7 +81,7 @@ COLUMNS = [
     # misc flags
     "is_archived", "license_spdx",
     # seed-corpus metadata (joined from --global-corpus by full_name)
-    "ecosystem_type", "primary_language_detected", "size_stratum",
+    "ecosystem_type", "size_stratum",
 ]
 
 
@@ -102,7 +102,6 @@ def load_global_corpus(path: Path | None) -> dict[str, dict]:
                 continue
             out[fn] = {
                 "ecosystem_type": row.get("ecosystem_type") or "",
-                "primary_language_detected": row.get("primary_language") or "",
                 "size_stratum": row.get("size_stratum") or "",
             }
     return out
@@ -399,7 +398,6 @@ def main() -> int:
                 "is_archived":               "true" if archived else "false",
                 "license_spdx":              license_spdx,
                 "ecosystem_type":              seed.get("ecosystem_type", ""),
-                "primary_language_detected":   seed.get("primary_language_detected", ""),
                 "size_stratum":                seed.get("size_stratum", ""),
             })
             n += 1
