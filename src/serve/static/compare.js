@@ -798,20 +798,138 @@ const verticalRefLinePlugin = {
 };
 
 // ── PNG download per chart ─────────────────────────────────────────────────────
+// Composes a presentation-ready PNG: brand header, chart body, footer with stacks + date.
+// Cream background + navy accent matching the app brand ("gitcorpus.").
+function _wrapTextCanvas(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+  if (!text) return y;
+  const words = String(text).split(/\s+/);
+  let line = "";
+  let lines = 0;
+  for (let i = 0; i < words.length; i++) {
+    const test = line + words[i] + " ";
+    if (ctx.measureText(test).width > maxWidth && line) {
+      ctx.fillText(line.trim(), x, y);
+      line = words[i] + " ";
+      y += lineHeight;
+      lines++;
+      if (maxLines && lines >= maxLines - 1) {
+        // Final line with ellipsis if more words remain
+        const rest = words.slice(i).join(" ");
+        let truncated = rest;
+        while (ctx.measureText(truncated + "…").width > maxWidth && truncated.length) {
+          truncated = truncated.slice(0, -1);
+        }
+        ctx.fillText(truncated.trim() + (truncated.length < rest.length ? "…" : ""), x, y);
+        return y + lineHeight;
+      }
+    } else {
+      line = test;
+    }
+  }
+  if (line.trim()) ctx.fillText(line.trim(), x, y);
+  return y + lineHeight;
+}
+
 function downloadCanvasPNG(canvas, name) {
   if (!canvas) return;
   try {
-    const tmp = document.createElement("canvas");
-    tmp.width = canvas.width; tmp.height = canvas.height;
-    const ctx = tmp.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, tmp.width, tmp.height);
-    ctx.drawImage(canvas, 0, 0);
-    const url = tmp.toDataURL("image/png");
+    // Lookup chart title + description
+    const card = canvas.closest(".compare-chart-card");
+    const wrap = canvas.closest(".compare-chart-wrap");
+    let heading = null;
+    if (wrap) {
+      let prev = wrap.previousElementSibling;
+      while (prev && !/^H[1-6]$/.test(prev.tagName)) prev = prev.previousElementSibling;
+      if (prev && card && card.contains(prev)) heading = prev;
+    }
+    if (!heading && card) heading = card.querySelector("h3, h4");
+    const title = (heading ? heading.textContent : (name || canvas.id)).trim().replace(/\s+/g, " ");
+    const info = (typeof infoEntryFor === "function" ? infoEntryFor(canvas.id) : null) || {};
+    const subtitle = info.what || "";
+    const stackList = (typeof stacks !== "undefined" && stacks.length)
+      ? stacks.map(s => s.label).join(" · ") : "";
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+
+    // Dimensions — proportional to source canvas density so retina charts stay crisp
+    const srcW = canvas.width;
+    const srcH = canvas.height;
+    const scale = Math.max(1, Math.min(2.5, srcW / 1200));
+    const padX = Math.round(48 * scale);
+    const headerH = subtitle ? Math.round(170 * scale) : Math.round(130 * scale);
+    const footerH = Math.round(70 * scale);
+    const W = srcW + padX * 2;
+    const H = srcH + headerH + footerH;
+
+    const out = document.createElement("canvas");
+    out.width = W; out.height = H;
+    const ctx = out.getContext("2d");
+
+    // Cream background
+    ctx.fillStyle = "#fffdf8";
+    ctx.fillRect(0, 0, W, H);
+
+    // Top accent bar (navy)
+    ctx.fillStyle = "#1d3557";
+    ctx.fillRect(0, 0, W, Math.round(6 * scale));
+
+    const fontStack = `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+
+    // Logo (top-left)
+    ctx.fillStyle = "#1d3557";
+    ctx.font = `700 ${Math.round(22 * scale)}px ${fontStack}`;
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText("gitcorpus.", padX, Math.round(26 * scale));
+
+    // Date (top-right)
+    ctx.fillStyle = "#6d6554";
+    ctx.font = `400 ${Math.round(14 * scale)}px ${fontStack}`;
+    ctx.textAlign = "right";
+    ctx.fillText(dateStr, W - padX, Math.round(30 * scale));
+
+    // Title
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#201d16";
+    ctx.font = `700 ${Math.round(28 * scale)}px ${fontStack}`;
+    ctx.fillText(title, padX, Math.round(66 * scale));
+
+    // Subtitle (what-line, max 2 lines)
+    if (subtitle) {
+      ctx.fillStyle = "#504936";
+      ctx.font = `400 ${Math.round(16 * scale)}px ${fontStack}`;
+      _wrapTextCanvas(ctx, subtitle, padX, Math.round(108 * scale), W - padX * 2, Math.round(22 * scale), 2);
+    }
+
+    // Chart body
+    ctx.drawImage(canvas, padX, headerH);
+
+    // Footer divider
+    const footerTop = H - footerH;
+    ctx.strokeStyle = "#e2dbc6";
+    ctx.lineWidth = Math.max(1, Math.round(1 * scale));
+    ctx.beginPath();
+    ctx.moveTo(padX, footerTop + Math.round(10 * scale));
+    ctx.lineTo(W - padX, footerTop + Math.round(10 * scale));
+    ctx.stroke();
+
+    // Footer — stacks (left)
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#6d6554";
+    ctx.font = `400 ${Math.round(13 * scale)}px ${fontStack}`;
+    if (stackList) ctx.fillText(`Stacks: ${stackList}`, padX, footerTop + Math.round(28 * scale));
+
+    // Footer — brand (right)
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#1d3557";
+    ctx.font = `700 ${Math.round(13 * scale)}px ${fontStack}`;
+    ctx.fillText("gitcorpus. · Cross-Stack AI Adoption", W - padX, footerTop + Math.round(28 * scale));
+
+    const url = out.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;
-    const safe = String(name || canvas.id || "chart").replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80);
-    a.download = `${safe}.png`;
+    const safe = String(title || canvas.id || "chart").replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80);
+    a.download = `gitcorpus_${safe}.png`;
     document.body.appendChild(a); a.click(); a.remove();
   } catch (e) { console.warn("PNG download failed", e); }
 }
@@ -1048,220 +1166,326 @@ const CHART_INFO = {
   // ── Overview ────────────────────────────────────────────────────────────
   "chart-adoption-bars": {
     title: "Adoption Rate by Stack",
-    desc: "Share of repos classified as agentic (any named-agent evidence) in each stack. Error bars show Wilson 95% confidence intervals.",
+    what: "The percentage of repos in each language where we found AI coding tools being used.",
+    howTo: "Taller bar = more repos use AI in that language. The thin line on top shows how sure we are of the number — a short line means we're very confident.",
+    why: "A one-glance picture of which languages have the most AI adoption today.",
   },
   "chart-adoption-depth": {
     title: "Adoption Depth",
-    desc: "Breakdown of agentic repos by AI-authored commit ratio: Limited (<5%), Consistent (5–20%), Pervasive (≥20%).",
+    what: "Of the repos that use AI, how much of their code is actually written by it.",
+    howTo: "Each bar is split into three slices: a tiny bit of AI code (Limited), a noticeable share (Consistent), or most of it (Pervasive).",
+    why: "Shows whether AI is just being tried out or deeply used in each stack.",
   },
   "chart-channel-breadth": {
     title: "Detection Signal Breadth",
-    desc: "For each stack, how many repos had at least one positive hit per channel. Only channels backed by a has_*_evidence column are shown (file, commit_trailer, pr_metadata, author, branch) — bot/issue/label aren't consistently measured across stacks.",
+    what: "Which types of evidence revealed AI usage in each stack — files on disk, commit messages, pull requests, author names, branch names.",
+    howTo: "Taller bar = more repos showed that type of evidence. Compare which signals are strong versus weak per stack.",
+    why: "AI leaves different footprints in different stacks. Shows where the proof of AI usage actually lives.",
   },
   // ── Agents ─────────────────────────────────────────────────────────────
   "compare-agent-lifecycle-stacks": {
     title: "Agent Lifecycle Funnel",
-    desc: "How repos in this stack move through the AI pipeline: configured → first signal → agentic → deep adoption. Big drop-offs point to silent adopters or dormant configs.",
+    what: "A funnel showing how repos move from 'tool installed' to 'AI really writing commits'.",
+    howTo: "Each step is a drop-off. A big gap between two steps means repos get stuck at that stage.",
+    why: "Reveals whether developers actually use the tools they install — or if configs just sit there unused.",
   },
   "chart-agent-concentration": {
     title: "Multi-Agent Concentration",
-    desc: "Share of agentic repos using exactly 1, 2, 3+ distinct agents. Flat distribution = stacks blending tools; spike at 1 = single-agent loyalty.",
+    what: "Among repos that use AI, how many stick to one tool versus mix several.",
+    howTo: "Bars split into '1 agent', '2 agents', '3+'. A big '1 agent' slice means developers pick one tool and stay loyal to it.",
+    why: "Shows whether the ecosystem rewards loyalty or a multi-tool workflow.",
   },
   "chart-primary-agent-combined": {
     title: "Primary Agent Market Share",
-    desc: "Dominant agent per repo (strongest evidence trail). Bars for each stack sit side-by-side so the corpus-size gap is obvious — use % and the base toggle to normalize.",
+    what: "In each stack, which single AI tool is used most often per repo (its 'main' tool).",
+    howTo: "Taller bar = more repos pick that tool as their main AI. Bars for different stacks sit side-by-side so you can compare.",
+    why: "Who is winning the 'default AI tool' spot in each language community.",
   },
   "chart-agents-top-combined": {
     title: "Top Agents",
-    desc: "Top agent families (union across stacks). Multiple agents per repo can contribute. Grouped bars reveal the raw corpus gap; toggle % or base to switch to shares.",
+    what: "The most popular AI tools, counted across all stacks. One repo can use several at once.",
+    howTo: "Each group of bars is one tool, with a bar per stack. Compare how the same tool performs in different languages.",
+    why: "Spotlights which AI products have broad appeal versus niche ones.",
   },
   "compare-tool-loyalty-stacks": {
     title: "Tool Loyalty",
-    desc: "Among agentic repos in this stack, how many use exactly one agent (loyal) vs mix multiple (polyglot).",
+    what: "Of the AI-using repos in each stack, how many use just one tool ('loyal') versus several ('polyglot').",
+    howTo: "Big loyal slice = developers pick one and stick. Big polyglot slice = they combine multiple tools.",
+    why: "Tells you whether a stack has a clear winner or a competitive mix.",
   },
   "chart-agent-diversity": {
     title: "Agent Diversity",
-    desc: "Shannon-style diversity of agents across stacks. Higher = healthier ecosystem; lower = winner-take-all.",
+    what: "How evenly AI tool usage is spread across many different agents in each stack.",
+    howTo: "Taller bar = usage is spread across many tools (healthy variety). Shorter bar = one or two tools dominate everything.",
+    why: "High diversity means developers have real choice; low means one tool is winning the whole stack.",
   },
   "chart-commit-depth": {
     title: "AI Commit Density",
-    desc: "Histogram of AI-authored commit ratio (0–100%) per stack. The right tail is where AI is doing real work.",
+    what: "A histogram showing how much of each repo's code is actually written by AI.",
+    howTo: "X-axis = share of commits written by AI (0% to 100%). Taller bar on the right = more repos where AI does lots of work.",
+    why: "The right-side mass is where AI is doing real coding work, not just helping.",
   },
   "compare-commit-density-hist-stacks": {
     title: "AI Density Distribution",
-    desc: "Per-stack histogram of the AI-authored commit ratio. Mass near 0% = config-only; mass near 1 = saturated.",
+    what: "Same histogram as above, but shown separately per stack so you can compare how deep AI goes in each language.",
+    howTo: "Peaks near 0% = AI is only set up, not used. Peaks near 100% = AI writes most of the code.",
+    why: "Reveals whether a stack uses AI deeply or just dabbles.",
   },
   "chart-agent-families-treemap": {
     title: "Agent Families Treemap",
-    desc: "Every agent family the detector recognized across the three corpora. Tile area = number of repos touching the agent. Tile color = pricing bucket from the codebook (Free / Metered / Paid-Sub / Unclassified).",
+    what: "Every AI tool we recognized, drawn as rectangles.",
+    howTo: "Bigger rectangle = more repos use that tool. Tile color = pricing category (Free / Pay-per-use / Subscription / Unknown).",
+    why: "One picture that shows both which tools are popular AND whether they are free or paid.",
   },
   "chart-adoption-per-agent": {
     title: "Adoption Depth per Agent",
-    desc: "For each top agent, the share of repos that touch it and reach Consistent or Pervasive adoption. High bar = agent drives deep use; low bar = agent appears but doesn't stick. Hidden when fewer than 20 repos per agent × stack cell.",
+    what: "For each popular AI tool, the share of its users who use it deeply (not just trying it out).",
+    howTo: "Tall bar = this tool drives real coding work. Short bar = people install it but barely use it.",
+    why: "Separates 'sticky' tools from 'curious glance' tools.",
   },
   "chart-paid-vs-free": {
     title: "Paid vs Free Tool Mix",
-    desc: "Among adopted repos in each stack, the share whose primary agent is Free (C0–C2), Metered (C3), Paid-Sub (C4–C5), or Unclassified (agent not in the codebook). Classification per the AI Coding Agent Cost Codebook.",
+    what: "Of repos using AI, what share picked a free tool, a pay-per-use tool, or a paid subscription.",
+    howTo: "Three colored slices per stack. Biggest slice = dominant pricing model in that language community.",
+    why: "Shows whether the open-source world is sticking with free AI tools or moving toward paid ones.",
   },
   "chart-density-by-agent-combined": {
     title: "AI Density by Agent",
-    desc: "For this stack, how deep each agent gets into commits. Compares agents by median/quartile AI ratio.",
+    what: "For each stack, how deep different AI tools get into actual code commits.",
+    howTo: "Bars show the typical AI-code share per tool. A tall bar means this tool does real work; a short bar means it just assists.",
+    why: "Separates tools that 'write code for you' from tools that just 'help you write'.",
   },
   // ── Geography ──────────────────────────────────────────────────────────
   "chart-world-map": {
     title: "World Map — Adoption Rate",
-    desc: "Choropleth: country color = share of that country's resolved repos that are agentic. Uses the stack picked in the dropdown; grey countries either aren't in the corpus or fall below the minimum-repos threshold.",
+    what: "A world map colored by how much each country's repos use AI.",
+    howTo: "Darker country = higher AI adoption rate. Grey countries don't have enough repos to measure reliably.",
+    why: "Geography of AI adoption at a glance — which regions are leading or lagging.",
   },
   "chart-country-resolution-combined": {
     title: "Country Resolution per Stack",
-    desc: "For the selected stack, how many repos had their owner location parsed and at what confidence vs. how many were unresolved. Use it as a data-quality lens before interpreting other geo charts. Vocabulary differs per stack (Go: high/medium/low · JS/TS: name/region/weak).",
+    what: "How well we identified each repo's country from owner data.",
+    howTo: "Big bars = we were able to pin down the country. Small bars = we couldn't tell where the repo is from.",
+    why: "Tells you how reliable the geographic charts are for this stack before you trust them.",
   },
   "chart-world-regions": {
     title: "Adoption by World Region",
-    desc: "Rate of agentic repos per world region, aggregated across all stacks.",
+    what: "AI adoption rate per big world region (Europe, East Asia, etc.), averaged across all stacks.",
+    howTo: "Taller bar = that region adopts AI more.",
+    why: "Spots regional leaders and laggards in AI adoption.",
   },
   "compare-countries-stacks": {
     title: "Top Countries",
-    desc: "Top countries by agentic-repo count in this stack. Owner-country is captured at search time and carried through detection.",
+    what: "The countries with the most AI-using repos in each stack.",
+    howTo: "Longest bar = country has the biggest number of AI repos in this stack.",
+    why: "Reveals the 'where' behind each language's AI community.",
   },
   "chart-income-group": {
     title: "Adoption × Income Group",
-    desc: "Rate of agentic repos bucketed by World-Bank income group of the owner's country.",
+    what: "AI adoption rate split by the income level of the owner's country (high / upper-middle / lower-middle / low).",
+    howTo: "Taller bar = that income tier adopts AI more.",
+    why: "Reveals whether AI tools are rich-country luxuries or more widely adopted.",
   },
   "compare-pricing-income-stacks": {
     title: "Pricing × Income",
-    desc: "Within this stack, adoption rate per income group plus the share of agentic repos that use any free-path tool vs any paid-path tool. Classification comes from the AI Coding Agent Cost Codebook (default-path column): free = C0/C1/C1-P/C2 (OSS, vendor free tier, OSS-only free, student free); paid = C3/C4/C5 (metered API tokens, paid subscription, enterprise-only). Frameworks (X) and unverified tools are excluded from the free/paid lines.",
+    what: "In each stack: AI adoption rate per income group, plus the share using free versus paid tools.",
+    howTo: "Compare bar heights across income tiers. Watch whether poorer-country developers lean toward free tools or skip AI altogether.",
+    why: "Tells you if paywalls are shaping who gets to use AI.",
   },
   "compare-mena-countries-stacks": {
     title: "MENA Countries — Detail",
-    desc: "Country-level adoption rate inside MENA for this stack.",
+    what: "AI adoption rate in Middle East & North Africa countries for this stack.",
+    howTo: "Taller bar = more AI-using repos in that country.",
+    why: "Zooms in on a specific region's adoption pattern.",
   },
   "compare-country-heatmap": {
-    title: "Country × Repo-Creation Month — Sparklines",
-    desc: "One sparkline per top country for this stack: 3-month rolling adoption rate over time. Header shows the latest rolling rate; footer shows total repos and overall adoption rate.",
+    title: "Country × Time — Sparklines",
+    what: "For each top country, a mini line showing how AI adoption rose or fell over time.",
+    howTo: "Line going up = that country is adopting AI faster recently. Flat = steady. Down = slowing.",
+    why: "Spots which countries are picking up speed on AI adoption right now.",
   },
   "compare-country-bump-stacks": {
     title: "Country Adoption Trend — compare two picks",
-    desc: "Pick a Stack · Country in each slot to compare their 3-month rolling adoption trends side by side. Dropdown lists top countries per stack.",
+    what: "Pick two stack + country combos and compare their adoption trends side by side.",
+    howTo: "Two lines over time. A line pulling away = that country/stack is pulling ahead in AI adoption.",
+    why: "Direct head-to-head comparison for cross-country or cross-stack stories.",
   },
   "chart-country-cumulative": {
     title: "Cumulative Agentic Repos per Country",
-    desc: "Running total of agentic repos by country, across all stacks.",
+    what: "Running total of AI-using repos per country over time.",
+    howTo: "Line climbing fast = that country is accelerating. Flat line = no growth.",
+    why: "Shows who is catching up or falling behind on AI adoption.",
   },
   "compare-country-agent-matrix": {
     title: "Country × Primary Agent",
-    desc: "For each top country in this stack, the primary-agent mix as a 100%-stacked bar. Countries sorted by leader share (most dominated → most fragmented). The grey 'Other' slice absorbs agents outside the top 8.",
+    what: "For each top country in this stack, which AI tools dominate.",
+    howTo: "Each row is a country. Each colored slice is one AI tool. Wide slice = that tool is king in that country.",
+    why: "AI tool preferences vary by geography — different tools win in different places.",
   },
   // ── Time Series ────────────────────────────────────────────────────────
   "chart-time-series": {
     title: "Adoption Rate Over Time",
-    desc: "Monthly adoption rate per stack — the share of repos first observed in each month that are agentic. Months with <5 repos are dropped.",
+    what: "For each stack, the monthly AI adoption rate — of repos born that month, how many ended up using AI.",
+    howTo: "Line going up = more newly created repos adopt AI. Months with very few new repos are skipped.",
+    why: "Shows whether AI adoption is speeding up in each language.",
   },
   "chart-agent-emergence": {
     title: "Agent Emergence Timeline",
-    desc: "Cumulative repos per agent family over time. Shows which agent built its footprint first and who's compounding fastest.",
+    what: "Running total of repos per AI tool over time.",
+    howTo: "A line climbing steeply = that tool is growing fast. Early-starting lines = the pioneers of AI tooling.",
+    why: "A horse-race showing which AI tools built their user base first and which are catching up.",
   },
   "compare-recency-depth-stacks": {
     title: "Recency × Adoption Depth per Stack",
-    desc: "Repos bucketed by how long ago their first AI signal fired, split by adoption depth. Each slot shows one stack so you can compare whether deep adoption takes time or shows up fast. Toggle % to normalise each recency bucket to 100%.",
+    what: "Groups repos by how recently AI landed in them, then shows the depth mix inside each group.",
+    howTo: "Left = recent adopters, right = older. Colored slices show whether AI is shallow or deep in each group.",
+    why: "Reveals whether deep AI use takes time to build up or shows up fast.",
   },
   "compare-stacked-area-stacks": {
     title: "Monthly New Repos by Adoption Label",
-    desc: "For this stack, how many new repos each month, coloured by adoption depth. Toggle % to see the share of depth within each month.",
+    what: "How many new repos appear each month in each stack, colored by depth of AI use.",
+    howTo: "Stacked monthly bars. Compare the heights of each colored slice over time.",
+    why: "The pulse of new repo creation plus where the growth is happening in AI depth.",
   },
   "chart-adoption-timing": {
     title: "Signal Recency per Stack",
-    desc: "Among agentic repos in each stack, how recently the first AI signal fired. Short-bucket mass = active adoption; long-bucket mass = older adoption stabilising.",
+    what: "In each stack, how long ago AI first showed up for most AI-using repos.",
+    howTo: "Mass on the left = AI fired recently (active adoption). Mass on the right = older adoption that's stabilizing.",
+    why: "Separates 'new wave' stacks from 'mature AI user' stacks.",
   },
   "compare-days-hist-stacks": {
     title: "Days Since First AI Signal",
-    desc: "Smoothed density of days-since-first-signal for agentic repos in this stack (clipped at 365d). Peaks mark adoption waves.",
+    what: "For each stack, a smooth curve showing how long ago AI first appeared in its repos.",
+    howTo: "Peaks are adoption waves — bumps on the curve mean lots of repos joined AI around the same time.",
+    why: "Finds the 'viral moments' in each stack's AI story.",
   },
   "chart-monthly-new-adopters": {
     title: "Monthly New Adopters",
-    desc: "New agentic repos per month, stacked by stack. Toggle % to see each stack's share of the monthly flow.",
+    what: "Count of new AI-adopting repos per month, stacked by stack.",
+    howTo: "Taller stack in a month = more new AI users that month. Compare which stack dominated the flow each month.",
+    why: "A direct view of monthly AI adoption momentum.",
   },
   "chart-cumulative-adopters": {
     title: "Cumulative Agentic Repos per Stack",
-    desc: "Running total of agentic repos by stack. Steeper curve = faster accumulation. Toggle % to compare growth shape (each stack normalised to its own final).",
+    what: "Running total of AI-using repos per stack over time.",
+    howTo: "Steeper curve = that stack is accumulating AI users faster. Toggle % to compare growth shape.",
+    why: "Shows the long-term trajectory of AI adoption per stack.",
   },
   "chart-adoption-momentum": {
     title: "Adoption Momentum",
-    desc: "For each stack, the share of agentic repos whose first AI signal fell inside each lookback window. Steeper rise = older, more mature adoption; flatter = recent push.",
+    what: "Share of each stack's AI-using repos that first adopted AI within short time windows (last 30, 90, 180, 365 days).",
+    howTo: "Steep left-to-right rise = the stack has a long AI history. Flat line = most of its AI adoption happened recently.",
+    why: "Separates 'early movers' from 'latecomers' in AI adoption.",
   },
   "chart-age-delay-hist": {
     title: "Time from Repo Creation to First AI Signal",
-    desc: "For each stack's agentic repos, distribution of the gap between repo creation on GitHub and the first AI signal. Measures how early in a repo's GitHub life AI adoption happens.",
+    what: "For each stack's AI-using repos, how long after the repo was created on GitHub did AI first show up.",
+    howTo: "Bars at '<1mo' = AI appeared right at repo birth. Bars at '3yr+' = AI was added years later.",
+    why: "Reveals whether AI arrives early with new projects or gets retrofitted onto old ones.",
   },
   "chart-retrofit-greenfield": {
     title: "Greenfield vs Retrofit Adoption",
-    desc: "Same gap as above, bucketed. Greenfield = AI landed within a week of repo creation; Retrofit = adopted a year or more after repo creation on GitHub.",
+    what: "Same gap as above, but grouped: AI added right at repo birth (Greenfield) versus added long after (Retrofit).",
+    howTo: "Big green slice = AI used from the start. Big grey/orange slice = AI bolted onto the project later.",
+    why: "Shows the 'greenfield vs legacy' story — is AI a fresh-start thing or a late addition?",
   },
   "chart-authored-depth": {
     title: "AI-Authored Commit Depth per Stack",
-    desc: "Among agentic repos in each stack, 100%-stacked share by AI-commit depth tier. Config-only = present but zero AI commits; Full = ≥80% AI-authored.",
+    what: "For AI-using repos, how much of the recent code is actually written by AI.",
+    howTo: "Each stack is one 100% stacked bar, colored from 'AI only configured' to 'AI writes 80%+ of commits'.",
+    why: "Separates 'tool is in the config' from 'AI is really doing the coding'.",
   },
   "chart-top-countries-timeline": {
     title: "Top Adopted Countries Over Time",
-    desc: "Running total of agentic repos per country, top-N by final count. Toggle % to compare growth shape across countries of different sizes.",
+    what: "Running total of AI-using repos per top country over time.",
+    howTo: "Fast-climbing line = that country is accelerating. Flat line = steady or stalled.",
+    why: "A race chart showing which countries are picking up AI adoption fastest.",
   },
   "chart-top-countries-monthly": {
     title: "Top Countries — Monthly New Agentic Repos",
-    desc: "Monthly inflow of agentic repos per country. Peaks mark acceleration events. Toggle % to see each country's share of the monthly top-N flow.",
+    what: "Monthly inflow of new AI-using repos per top country.",
+    howTo: "Peaks = months where lots of new repos from that country adopted AI.",
+    why: "Spots acceleration events or news-driven adoption spikes.",
   },
   // ── Size ───────────────────────────────────────────────────────────────
   "chart-size-tertile": {
     title: "Adoption Rate by Stars Tertile",
-    desc: "Repos split into Small / Medium / Large by star count within each stack. Rising bars left-to-right = larger repos adopt more.",
+    what: "Repos in each stack split into three groups by popularity (stars): Small / Medium / Large. Shows AI adoption rate per group.",
+    howTo: "Rising bars left-to-right = bigger (more popular) repos adopt AI more.",
+    why: "Shows whether AI is for small hobby repos or serious popular projects.",
   },
   "chart-size-commits-tertile": {
     title: "Adoption Rate by Commits Tertile",
-    desc: "Repos split into Small / Medium / Large by total commits within each stack.",
+    what: "Same idea as above but grouped by how active the repo is (commit count), not how popular.",
+    howTo: "Rising bars left-to-right = more active repos adopt AI more.",
+    why: "Separates dead repos from active ones and shows which adopt AI more.",
   },
   "chart-size-stars": {
     title: "Median Stars by Adoption Category",
-    desc: "Median star count for No AI vs Agentic repos in each stack.",
+    what: "Typical (middle) star count for AI-using repos versus non-AI repos.",
+    howTo: "Taller bar on 'Agentic' = AI-using repos tend to be more popular than non-AI repos.",
+    why: "Does AI adoption go with fame or obscurity?",
   },
   "chart-size-commits": {
     title: "Median Commits by Adoption Category",
-    desc: "Median total commits for No AI vs Agentic repos in each stack.",
+    what: "Typical commit count for AI versus non-AI repos.",
+    howTo: "Taller bar on 'Agentic' = AI-using repos are more actively developed.",
+    why: "Shows whether AI tools correlate with active projects or sit on dead ones.",
   },
   // ── Depth & Ecosystems ─────────────────────────────────────────────────
   "chart-semantics-coverage": {
     title: "Evidence Semantics Coverage",
-    desc: "Which categories of evidence fired per stack: configuration, activity, authorship, historical lineage, generated code.",
+    what: "What types of AI evidence we found in each stack — config files, activity logs, authorship, old traces, generated code.",
+    howTo: "Taller slice = we found more of that type of evidence in that stack.",
+    why: "Reveals the 'shape' of AI fingerprinting in each stack — some leave config trails, others leave commit trails.",
   },
   "chart-history-coverage": {
     title: "History Scan Quality",
-    desc: "Repos binned by history_coverage — the fraction of the repo that was in scan scope. Higher = more trustworthy signal.",
+    what: "How much of each repo's history we were able to scan for AI evidence.",
+    howTo: "Mass on the right = we scanned most of the repo's history. Mass on the left = we only saw a slice.",
+    why: "Tells you how trustworthy the AI-detection signal is per repo.",
   },
   "compare-ecosystem-stacks": {
     title: "Adoption Rate by Framework",
-    desc: "Framework hints (pipe-delimited) with ≥5 repos per entry. A repo can appear under multiple frameworks.",
+    what: "AI adoption rate per framework hint (Django, Spring, React, etc.).",
+    howTo: "Taller bar = repos using that framework adopt AI more. Frameworks with fewer than 5 repos are hidden.",
+    why: "Shows whether AI adoption depends on which framework a repo uses.",
   },
   "chart-agent-market-share": {
     title: "Agent Market Share Over Time",
-    desc: "For agentic repos in each month, the share that uses each top-7 agent. Months with <5 agentic repos are dropped.",
+    what: "Monthly share of AI-using repos per top tool — the market 'pie' changing over time.",
+    howTo: "Thick colored band = that tool's dominant month. Thin band = losing market share.",
+    why: "A moving picture of which AI tools are winning or fading month by month.",
   },
   "compare-cooccurrence-table": {
     title: "Tool Co-occurrence Heatmap",
-    desc: "% of repos with the row agent that also have the column agent. Diagonal is 100% by definition.",
+    what: "Shows which AI tools get used together in the same repo.",
+    howTo: "Pick a row and read across. The colored cell says what % of repos with the row tool ALSO have the column tool.",
+    why: "Reveals natural tool combos — which agents pair up versus which are 'either/or'.",
   },
   "chart-jsts-ecosystem": {
     title: "Adoption Rate by Package Manager",
-    desc: "JS/TS repos grouped by lockfile detected during seed: npm, pnpm, yarn, bun, deno, vanilla (no manifest), npm_no_lock (manifest without lockfile).",
+    what: "JS/TS repos grouped by package manager (npm, pnpm, yarn, bun, deno, vanilla).",
+    howTo: "Taller bar = that package-manager community adopts AI more.",
+    why: "Reveals whether modern tooling (pnpm, bun) correlates with AI adoption.",
   },
   "chart-jsts-language": {
     title: "Adoption Rate by Primary Language",
-    desc: "JS/TS repos split by the primary language detected from seed metadata (TypeScript vs JavaScript).",
+    what: "JS/TS repos split by whether they primarily use JavaScript or TypeScript.",
+    howTo: "Taller bar = that language adopts AI more.",
+    why: "Does the TypeScript community lean more into AI than JavaScript, or the opposite?",
   },
   "chart-jsts-size-stratum": {
     title: "Adoption Rate by Seed Size Stratum",
-    desc: "Repos were split into small/medium/large strata by the seed phase using star + commit thresholds.",
+    what: "JS/TS repos split into small / medium / large (by stars and commits combined).",
+    howTo: "Rising left-to-right = bigger repos adopt AI more.",
+    why: "Same size-vs-adoption story as the main size chart but with JS/TS-specific grouping.",
   },
   "compare-jsts-lang-eco-heatmap": {
     title: "Language × Package Manager Heatmap",
-    desc: "Adoption rate (%) per {language, ecosystem} cell. Cells with n<30 are dashed out.",
+    what: "For JS/TS: AI adoption rate for each combination of language (JS or TS) and package manager (npm, pnpm, etc.).",
+    howTo: "Darker cell = higher AI adoption. Dashed cells = too few repos to trust.",
+    why: "Spots the 'sweet spots' where certain language + tool combos have the highest AI usage.",
   },
 };
 
@@ -1330,19 +1554,17 @@ function stacksForChart(canvasId) {
 }
 
 let _activeInfoPop = null;
+let _activeInfoBackdrop = null;
 function closeInfoPop() {
   if (_activeInfoPop) {
     _activeInfoPop.remove();
     _activeInfoPop = null;
-    document.removeEventListener("mousedown", _infoDocClick, true);
-    document.removeEventListener("keydown", _infoDocKey, true);
   }
-}
-function _infoDocClick(ev) {
-  if (!_activeInfoPop) return;
-  if (_activeInfoPop.contains(ev.target)) return;
-  if (ev.target.classList && ev.target.classList.contains("compare-info-btn")) return;
-  closeInfoPop();
+  if (_activeInfoBackdrop) {
+    _activeInfoBackdrop.remove();
+    _activeInfoBackdrop = null;
+  }
+  document.removeEventListener("keydown", _infoDocKey, true);
 }
 function _infoDocKey(ev) { if (ev.key === "Escape") closeInfoPop(); }
 
@@ -1352,47 +1574,45 @@ function openInfoPop(canvasId, anchorBtn) {
   if (!entry) return;
   const stacks = stacksForChart(canvasId);
   const findings = computeChartFindings(canvasId);
+  const backdrop = document.createElement("div");
+  backdrop.className = "compare-info-backdrop";
   const pop = document.createElement("div");
   pop.className = "compare-info-pop";
   pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-modal", "true");
   const stackHTML = stacks.length
-    ? `<p>${stacks.map(s => `<span class="compare-info-stack">${escapeHtml(s)}</span>`).join("")}</p>`
+    ? `<div class="compare-info-pop-stacks">${stacks.map(s => `<span class="compare-info-stack">${escapeHtml(s)}</span>`).join("")}</div>`
     : "";
   const findingsHTML = findings.length
-    ? `<ul>${findings.map(f => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`
+    ? `<div class="compare-info-pop-findings"><h6>Key findings</h6><ul>${findings.map(f => `<li>${escapeHtml(f)}</li>`).join("")}</ul></div>`
+    : "";
+  const section = (label, body) => body
+    ? `<div class="compare-info-pop-row"><span class="compare-info-pop-label">${escapeHtml(label)}</span><span class="compare-info-pop-body">${escapeHtml(body)}</span></div>`
+    : "";
+  const descHTML = entry.desc
+    ? `<p class="compare-info-pop-desc">${escapeHtml(entry.desc)}</p>`
     : "";
   pop.innerHTML = `
     <div class="compare-info-pop-header">
       <h5>${escapeHtml(entry.title)}</h5>
       <button class="compare-info-pop-close" type="button" aria-label="Close">&times;</button>
     </div>
-    <p>${escapeHtml(entry.desc)}</p>
-    ${stackHTML}
-    ${findingsHTML}
-    <div class="compare-info-pop-hint">Tip: use the <strong>%</strong> toggle to flip between raw counts and shares.</div>
+    <div class="compare-info-pop-content">
+      ${section("What it shows", entry.what)}
+      ${section("How to read it", entry.howTo)}
+      ${section("Why it matters", entry.why)}
+      ${descHTML}
+      ${stackHTML}
+      ${findingsHTML}
+    </div>
   `;
+  document.body.appendChild(backdrop);
   document.body.appendChild(pop);
-  // Position: below the button, right-aligned to it.
-  const r = anchorBtn.getBoundingClientRect();
-  const scrollY = window.scrollY || document.documentElement.scrollTop;
-  const scrollX = window.scrollX || document.documentElement.scrollLeft;
-  const popW = pop.offsetWidth;
-  let left = r.right + scrollX - popW;
-  if (left < scrollX + 8) left = scrollX + 8;
-  const maxLeft = scrollX + document.documentElement.clientWidth - popW - 8;
-  if (left > maxLeft) left = maxLeft;
-  let top = r.bottom + scrollY + 6;
-  // Flip above if off-screen vertically.
-  const viewportBottom = scrollY + window.innerHeight;
-  if (top + pop.offsetHeight > viewportBottom - 8) {
-    top = r.top + scrollY - pop.offsetHeight - 6;
-  }
-  pop.style.left = left + "px";
-  pop.style.top = top + "px";
   _activeInfoPop = pop;
+  _activeInfoBackdrop = backdrop;
   pop.querySelector(".compare-info-pop-close").addEventListener("click", closeInfoPop);
+  backdrop.addEventListener("click", closeInfoPop);
   setTimeout(() => {
-    document.addEventListener("mousedown", _infoDocClick, true);
     document.addEventListener("keydown", _infoDocKey, true);
   }, 0);
 }
@@ -4786,16 +5006,30 @@ function renderHideClaudeBanner() {
   }
 }
 let _renderTimer = null;
+let _pendingScheduledRender = false;
 function scheduleRender() {
   if (_renderTimer) clearTimeout(_renderTimer);
-  _renderTimer = setTimeout(() => { _renderTimer = null; renderActiveTab(); }, 200);
+  if (!_pendingScheduledRender) {
+    _pendingScheduledRender = true;
+    showLoader("Updating charts…");
+  }
+  _renderTimer = setTimeout(() => {
+    _renderTimer = null;
+    try { renderActiveTab(); }
+    finally {
+      _pendingScheduledRender = false;
+      requestAnimationFrame(() => setTimeout(hideLoader, 0));
+    }
+  }, 200);
 }
 
 function renderAll() {
   document.getElementById("compare-dashboard").hidden = false;
   document.getElementById("compare-empty").hidden = true;
-  buildSidebar();
-  renderActiveTab();
+  withLoader("Rendering dashboard…", () => {
+    buildSidebar();
+    renderActiveTab();
+  });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -4841,15 +5075,23 @@ function inferLabel(rows, filename) {
 }
 
 async function addFiles(files) {
-  for (const file of files) {
-    const rows = await parseCSV(file);
-    if (!rows.length) continue;
-    const label = inferLabel(rows, file.name);
-    const enriched = rows.map(enrichRow);
-    stacks.push({ filename: file.name, label, rows, enriched });
+  if (!files || !files.length) return;
+  const label = files.length === 1 ? `Parsing ${files[0].name}…` : `Parsing ${files.length} datasets…`;
+  showLoader(label);
+  try {
+    for (const file of files) {
+      _loaderState.labelEl && (_loaderState.labelEl.textContent = `Parsing ${file.name}…`);
+      const rows = await parseCSV(file);
+      if (!rows.length) continue;
+      const inferred = inferLabel(rows, file.name);
+      const enriched = rows.map(enrichRow);
+      stacks.push({ filename: file.name, label: inferred, rows, enriched });
+    }
+    refreshStackTable();
+    persistStacks();
+  } finally {
+    hideLoader();
   }
-  refreshStackTable();
-  persistStacks();
 }
 function removeStack(idx) { stacks.splice(idx, 1); refreshStackTable(); persistStacks(); }
 function clearAllStacks() {
@@ -4864,62 +5106,635 @@ function clearAllStacks() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+// GLOBAL LOADER (spinner overlay)
+// ══════════════════════════════════════════════════════════════════════════════
+(function injectLoaderStyles() {
+  if (document.getElementById("gc-loader-style")) return;
+  const s = document.createElement("style");
+  s.id = "gc-loader-style";
+  s.textContent = `
+    .gc-loader{
+      position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+      background:color-mix(in srgb, var(--gc-bg, #f7f4ec) 72%, transparent);
+      z-index:2000;opacity:0;pointer-events:none;transition:opacity .14s ease;
+    }
+    .gc-loader.is-visible{opacity:1;pointer-events:auto}
+    .gc-loader-card{
+      position:relative;overflow:hidden;
+      background:var(--gc-surface, #fffdf8);
+      border:1px solid var(--gc-border-strong, #c4ba9f);
+      border-radius:var(--gc-radius, 6px);
+      padding:1rem 1.4rem 1.1rem 1.55rem;
+      display:flex;align-items:center;gap:.95rem;
+      box-shadow:var(--gc-shadow-modal, 0 8px 28px rgba(20,24,28,.16));
+      min-width:240px;max-width:380px;
+      font-family:"Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    }
+    .gc-loader-card::before{
+      content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
+      background:var(--gc-accent, #1d3557);
+    }
+    .gc-loader-body{display:flex;flex-direction:column;gap:.15rem;min-width:0}
+    .gc-loader-brand{
+      font-family:var(--gc-mono, "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace);
+      font-size:.62rem;font-weight:700;text-transform:uppercase;letter-spacing:.14em;
+      color:var(--gc-muted, #6d6554);line-height:1.2;
+    }
+    .gc-loader-brand b{color:var(--gc-accent, #1d3557);font-weight:800;letter-spacing:.08em;margin-right:.35rem}
+    .gc-loader-label{
+      font-size:.92rem;line-height:1.3;color:var(--gc-heading, #15130d);font-weight:600;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;
+    }
+    .gc-spinner{
+      flex:0 0 auto;width:30px;height:30px;border-radius:50%;
+      border:2.5px solid color-mix(in srgb, var(--gc-accent, #1d3557) 18%, transparent);
+      border-top-color:var(--gc-accent, #1d3557);
+      animation:gc-spin .8s linear infinite;
+    }
+    @keyframes gc-spin{to{transform:rotate(360deg)}}
+    /* Inline spinner (for buttons or small zones) */
+    .gc-spinner-sm{
+      display:inline-block;width:12px;height:12px;border-radius:50%;
+      border:2px solid color-mix(in srgb, var(--gc-accent, #1d3557) 22%, transparent);
+      border-top-color:var(--gc-accent, #1d3557);
+      animation:gc-spin .8s linear infinite;vertical-align:-2px;margin-right:.35rem;
+    }
+    @media (prefers-reduced-motion:reduce){.gc-spinner,.gc-spinner-sm{animation-duration:1.8s}}
+  `;
+  document.head.appendChild(s);
+})();
+
+const _loaderState = { count: 0, el: null, labelEl: null, shownAt: 0, hideTimer: null };
+const _LOADER_MIN_VISIBLE_MS = 180;
+
+function _ensureLoaderEl() {
+  if (_loaderState.el) return _loaderState.el;
+  const el = document.createElement("div");
+  el.className = "gc-loader";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  const card = document.createElement("div");
+  card.className = "gc-loader-card";
+  const sp = document.createElement("div");
+  sp.className = "gc-spinner";
+  sp.setAttribute("aria-hidden", "true");
+  const body = document.createElement("div");
+  body.className = "gc-loader-body";
+  const brand = document.createElement("div");
+  brand.className = "gc-loader-brand";
+  brand.innerHTML = "<b>gitcorpus.</b> working";
+  const lbl = document.createElement("div");
+  lbl.className = "gc-loader-label";
+  lbl.textContent = "Loading…";
+  body.appendChild(brand);
+  body.appendChild(lbl);
+  card.appendChild(sp);
+  card.appendChild(body);
+  el.appendChild(card);
+  document.body.appendChild(el);
+  _loaderState.el = el;
+  _loaderState.labelEl = lbl;
+  return el;
+}
+
+function showLoader(label) {
+  const el = _ensureLoaderEl();
+  if (_loaderState.hideTimer) { clearTimeout(_loaderState.hideTimer); _loaderState.hideTimer = null; }
+  _loaderState.count += 1;
+  if (label) _loaderState.labelEl.textContent = label;
+  if (_loaderState.count === 1) {
+    el.classList.add("is-visible");
+    _loaderState.shownAt = Date.now();
+  }
+}
+
+function hideLoader() {
+  if (_loaderState.count <= 0) return;
+  _loaderState.count -= 1;
+  if (_loaderState.count > 0) return;
+  const elapsed = Date.now() - _loaderState.shownAt;
+  const wait = Math.max(0, _LOADER_MIN_VISIBLE_MS - elapsed);
+  _loaderState.hideTimer = setTimeout(() => {
+    _loaderState.hideTimer = null;
+    if (_loaderState.count === 0 && _loaderState.el) _loaderState.el.classList.remove("is-visible");
+  }, wait);
+}
+
+// Wrap a render call so the loader stays visible until the browser has
+// actually painted the new frame (prevents the hang-feeling on tab switch).
+function withLoader(label, fn) {
+  showLoader(label);
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      try { fn(); } finally {
+        requestAnimationFrame(() => setTimeout(hideLoader, 0));
+      }
+    }, 0);
+  });
+}
+
+async function withLoaderAsync(label, asyncFn) {
+  showLoader(label);
+  try { return await asyncFn(); }
+  finally { hideLoader(); }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 // EXPORT
 // ══════════════════════════════════════════════════════════════════════════════
-function captureCharts() {
+const EXPORT_TAB_ORDER = ["overview", "agents", "geography", "time", "size", "depth"];
+
+async function captureAllVisuals() {
+  const savedTab = activeTab;
   const panels = [...document.querySelectorAll(".compare-tab-panel")];
   const wasHidden = panels.map(p => p.hidden);
-  panels.forEach(p => { p.hidden = false; });
-  Object.values(charts).forEach(c => { try { c.resize(); } catch (_) {} });
+  const activeBtns = [...document.querySelectorAll(".compare-tab")];
+  const wasActive = activeBtns.map(b => b.classList.contains("active"));
+
   const images = {};
-  Object.entries(charts).forEach(([id, ch]) => {
-    const el = document.getElementById(id);
-    if (el) try { images[id] = el.toDataURL("image/png"); } catch (_) {}
-  });
+  const htmlBlocks = {};  // id -> { category, title, html }
+
+  for (const tab of EXPORT_TAB_ORDER) {
+    const panel = document.getElementById("tab-" + tab);
+    if (!panel) continue;
+    panels.forEach(p => { p.hidden = (p.id !== "tab-" + tab); });
+    activeTab = tab;
+    try { renderActiveTab(); } catch (_) {}
+    // Wait for Chart.js + HTML renderers to settle
+    await new Promise(r => setTimeout(r, 420));
+    try { Object.values(charts).forEach(c => { try { c.resize(); } catch (_) {} }); } catch (_) {}
+    await new Promise(r => requestAnimationFrame(() => r()));
+
+    // Canvas captures (chart PNGs)
+    panel.querySelectorAll("canvas[id]").forEach(c => {
+      if (images[c.id]) return;
+      if (!c.width || !c.height) return;
+      try { images[c.id] = c.toDataURL("image/png"); } catch (_) {}
+    });
+
+    // HTML-based visuals (co-occurrence matrix, country heatmap slots, etc.)
+    panel.querySelectorAll(".compare-slot-html[id], #compare-cooccurrence-table").forEach(el => {
+      if (htmlBlocks[el.id]) return;
+      const content = (el.innerHTML || "").trim();
+      if (!content) return;
+      const card = el.closest(".compare-chart-card");
+      const slot = el.closest(".compare-slot");
+      let title = "";
+      // Slot title: parent card's h4 + stack select label
+      if (slot) {
+        const h4 = slot.querySelector("h4");
+        const sel = slot.querySelector(".compare-slot-select");
+        const parentCard = slot.parentElement?.closest(".compare-chart-card");
+        const parentHeading = parentCard?.querySelector("h3, h4");
+        const outer = parentHeading ? parentHeading.textContent.trim() : "";
+        const inner = sel ? sel.value : (h4 ? h4.textContent.trim() : "");
+        title = outer ? `${outer} — ${inner}` : inner;
+      } else if (card) {
+        const h = card.querySelector("h3, h4");
+        title = h ? h.textContent.trim() : el.id;
+      }
+      htmlBlocks[el.id] = { title: title.replace(/\s+/g, " "), html: el.outerHTML, tab };
+    });
+  }
+
+  // Restore tab state
   panels.forEach((p, i) => { p.hidden = wasHidden[i]; });
-  return images;
+  activeBtns.forEach((b, i) => {
+    if (wasActive[i]) { b.classList.add("active"); b.setAttribute("aria-selected", "true"); }
+    else { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); }
+  });
+  activeTab = savedTab;
+  try { renderActiveTab(); } catch (_) {}
+
+  return { images, htmlBlocks };
 }
 
-function summaryTableHTML() {
+function escapeHtmlExport(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function summaryTableRowsHTML() {
   const all = getFilteredRows();
   const labels = [...new Set(all.map(r => r._stack || r.stack))];
-  return `<table class="export-table"><thead><tr><th>Stack</th><th>Repos</th><th>Adopted</th><th>Rate</th><th>95% CI Low</th><th>95% CI High</th></tr></thead><tbody>` +
-    labels.map(lbl => {
-      const rows = all.filter(r => (r._stack || r.stack) === lbl);
-      const n = rows.length; const ad = rows.filter(r => r._adopted).length;
-      const ci = wilsonCI(ad, n);
-      return `<tr><td>${lbl}</td><td>${n}</td><td>${ad}</td><td>${pct(ci.mid)}</td><td>${pct(ci.lo)}</td><td>${pct(ci.hi)}</td></tr>`;
-    }).join("") + "</tbody></table>";
+  return labels.map(lbl => {
+    const rows = all.filter(r => (r._stack || r.stack) === lbl);
+    const n = rows.length; const ad = rows.filter(r => r._adopted).length;
+    const ci = wilsonCI(ad, n);
+    return `<tr><td class="stack-cell">${escapeHtmlExport(lbl)}</td><td>${n.toLocaleString()}</td><td>${ad.toLocaleString()}</td><td class="num"><strong>${pct(ci.mid)}</strong></td><td class="num muted">${pct(ci.lo)} – ${pct(ci.hi)}</td></tr>`;
+  }).join("");
 }
 
-function buildExportHTML(images, forPrint) {
-  const now = new Date().toLocaleString();
-  const img = (id, alt) => images[id] ? `<img src="${images[id]}" alt="${alt}" style="width:100%;height:auto;display:block;">` : `<p style="color:#888;font-style:italic">No data for ${alt}</p>`;
-  const allIds = Object.keys(images);
-  let cards = allIds.map(id => `<div style="border:1px solid #ccc;border-radius:6px;padding:1rem;margin-bottom:1.5rem;background:#fff;page-break-inside:avoid"><h3 style="margin:0 0 .5rem;font-size:.95rem">${id.replace(/chart-|compare-|_/g," ")}</h3>${img(id, id)}</div>`).join("");
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Compare stacks</title>
-<style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:2rem;background:#f7f4ec;color:#201d16;font-size:14px}h1{color:#1d3557;margin:0}h2{color:#1d3557;border-bottom:1px solid #ccc;padding-bottom:.4rem}.export-table{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.85rem}.export-table th{background:#1d3557;color:#fff;padding:.5rem}.export-table td{padding:.4rem .6rem;border-bottom:1px solid #ccc}.header{display:flex;justify-content:space-between;margin-bottom:2rem;padding-bottom:1rem;border-bottom:2px solid #1d3557}${forPrint ? "@page{size:A3 landscape;margin:15mm}@media print{body{padding:0;background:#fff}}" : ""}</style></head><body>
-<div class="header"><div><h1>Compare stacks</h1><p style="margin:.25rem 0 0;color:#666">Stacks: ${stacks.map(s => s.label).join(", ")}</p></div><div style="color:#666;font-size:.85rem">${now}</div></div>
-<h2>Summary</h2>${summaryTableHTML()}
-<h2>Charts</h2>${cards}
-<div style="margin-top:3rem;padding-top:1rem;border-top:1px solid #ccc;color:#888;font-size:.8rem;display:flex;justify-content:space-between"><span>gitcorpus · Compare stacks</span><span>${now}</span></div>
+function kpiCardsForExport() {
+  const nodes = document.querySelectorAll("#compare-kpi-grid .compare-kpi");
+  const items = [];
+  nodes.forEach(k => {
+    const label = (k.querySelector(".compare-kpi-label")?.textContent || "").trim();
+    const value = (k.querySelector(".compare-kpi-value")?.textContent || "").trim();
+    const sub = (k.querySelector(".compare-kpi-sub")?.textContent || "").trim();
+    if (label || value) items.push({ label, value, sub });
+  });
+  return items;
+}
+
+function datasetsTableHTML() {
+  if (typeof stacks === "undefined" || !stacks.length) return "";
+  const rows = stacks.map(s => {
+    const n = Array.isArray(s.rows) ? s.rows.length : 0;
+    const file = s.filename || "—";
+    return `<tr>
+      <td class="stack-cell">${escapeHtmlExport(s.label)}</td>
+      <td class="file-cell">${escapeHtmlExport(file)}</td>
+      <td class="num">${n.toLocaleString()}</td>
+    </tr>`;
+  }).join("");
+  return `
+    <section class="summary-section avoid-break">
+      <h2>Datasets analysed</h2>
+      <p class="section-intro">Source CSVs loaded for this comparison, with repository counts before adoption filters.</p>
+      <table class="summary-table">
+        <thead><tr><th>Stack</th><th>Source file</th><th>Repos</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </section>`;
+}
+
+function adoptionDepthTableHTML() {
+  const all = getFilteredRows();
+  const labels = [...new Set(all.map(r => r._stack || r.stack))];
+  const depths = ADOPTION_DEPTH_ORDER;  // none, latent, limited, consistent, pervasive
+  const headerCells = depths.map(d => `<th class="num">${escapeHtmlExport(d.charAt(0).toUpperCase() + d.slice(1))}</th>`).join("");
+  const body = labels.map(lbl => {
+    const rows = all.filter(r => (r._stack || r.stack) === lbl);
+    const n = rows.length || 1;
+    const cells = depths.map(d => {
+      const k = rows.filter(r => (r._level || "").toLowerCase() === d).length;
+      const pctv = (k / n * 100);
+      return `<td class="num">${k.toLocaleString()}<span class="muted-inline"> (${pctv.toFixed(1)}%)</span></td>`;
+    }).join("");
+    return `<tr><td class="stack-cell">${escapeHtmlExport(lbl)}</td>${cells}</tr>`;
+  }).join("");
+  return `
+    <section class="summary-section avoid-break">
+      <h2>Adoption depth breakdown</h2>
+      <p class="section-intro">Share of repositories at each depth tier. <em>None</em> = no AI signal; <em>latent/limited</em> = sporadic use; <em>consistent/pervasive</em> = the agent is a routine committer.</p>
+      <table class="summary-table">
+        <thead><tr><th>Stack</th>${headerCells}</tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </section>`;
+}
+
+function topAgentsTableHTML() {
+  const all = getFilteredRows();
+  const labels = [...new Set(all.map(r => r._stack || r.stack))];
+  const perStack = labels.map(lbl => {
+    const rows = all.filter(r => (r._stack || r.stack) === lbl && r._adopted);
+    const counts = {};
+    rows.forEach(r => (r._agents || []).forEach(a => { counts[a] = (counts[a] || 0) + 1; }));
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const total = rows.length || 1;
+    return { lbl, top, total };
+  });
+  const body = perStack.map(({ lbl, top, total }) => {
+    const items = top.length
+      ? top.map(([a, k]) => `<span class="agent-chip">${escapeHtmlExport(a)} <span class="agent-chip-n">${k.toLocaleString()} · ${(k / total * 100).toFixed(1)}%</span></span>`).join(" ")
+      : `<span class="muted-inline">no adopted repos</span>`;
+    return `<tr><td class="stack-cell">${escapeHtmlExport(lbl)}</td><td>${items}</td></tr>`;
+  }).join("");
+  return `
+    <section class="summary-section avoid-break">
+      <h2>Top agents per stack</h2>
+      <p class="section-intro">The five most-detected AI coding agents in each stack, counted across adopted repositories only.</p>
+      <table class="summary-table">
+        <thead><tr><th>Stack</th><th>Top 5 agents (repos · share of adopters)</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </section>`;
+}
+
+function countryReachTableHTML() {
+  const all = getFilteredRows();
+  const labels = [...new Set(all.map(r => r._stack || r.stack))];
+  const body = labels.map(lbl => {
+    const rows = all.filter(r => (r._stack || r.stack) === lbl);
+    const cset = new Set(rows.map(r => r._country).filter(Boolean));
+    const adopters = rows.filter(r => r._adopted);
+    const adopterCountries = new Set(adopters.map(r => r._country).filter(Boolean));
+    const counts = {};
+    adopters.forEach(r => { if (r._country) counts[r._country] = (counts[r._country] || 0) + 1; });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topStr = top.length
+      ? top.map(([c, k]) => `${escapeHtmlExport(c)} (${k.toLocaleString()})`).join(", ")
+      : "—";
+    return `<tr>
+      <td class="stack-cell">${escapeHtmlExport(lbl)}</td>
+      <td class="num">${cset.size.toLocaleString()}</td>
+      <td class="num">${adopterCountries.size.toLocaleString()}</td>
+      <td>${topStr}</td>
+    </tr>`;
+  }).join("");
+  return `
+    <section class="summary-section avoid-break">
+      <h2>Country reach</h2>
+      <p class="section-intro">Where each stack's repositories are hosted, by owner location, and which countries contribute adopters.</p>
+      <table class="summary-table">
+        <thead><tr><th>Stack</th><th>Countries</th><th>Adopter countries</th><th>Top 5 adopter countries (repos)</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </section>`;
+}
+
+const EXPORT_TAB_LABELS = {
+  overview:  "Overview",
+  agents:    "Agents",
+  geography: "Geography",
+  time:      "Time Series",
+  size:      "Size",
+  depth:     "Depth & Ecosystems",
+};
+const EXPORT_CATEGORY_ORDER = ["Overview", "Agents", "Geography", "Time Series", "Size", "Depth & Ecosystems", "Other"];
+
+function categorizeChartsForExport(images, htmlBlocks) {
+  const tabNames = {
+    "tab-overview":  "Overview",
+    "tab-agents":    "Agents",
+    "tab-geography": "Geography",
+    "tab-time":      "Time Series",
+    "tab-size":      "Size",
+    "tab-depth":     "Depth & Ecosystems",
+  };
+  const grouped = {};
+  EXPORT_CATEGORY_ORDER.forEach(c => { grouped[c] = []; });
+
+  Object.keys(images || {}).forEach(id => {
+    const canvas = document.getElementById(id);
+    if (!canvas) return;
+    const panel = canvas.closest(".compare-tab-panel");
+    const cat = tabNames[panel && panel.id] || "Other";
+    const card = canvas.closest(".compare-chart-card");
+    const wrap = canvas.closest(".compare-chart-wrap");
+    let heading = null;
+    if (wrap) {
+      let prev = wrap.previousElementSibling;
+      while (prev && !/^H[1-6]$/.test(prev.tagName)) prev = prev.previousElementSibling;
+      if (prev && card && card.contains(prev)) heading = prev;
+    }
+    if (!heading && card) heading = card.querySelector("h3, h4");
+    const title = (heading ? heading.textContent : id).trim().replace(/\s+/g, " ");
+    const info = (typeof infoEntryFor === "function" ? infoEntryFor(id) : null) || {};
+    grouped[cat].push({ kind: "img", id, title, info, img: images[id] });
+  });
+
+  Object.entries(htmlBlocks || {}).forEach(([id, blk]) => {
+    const cat = EXPORT_TAB_LABELS[blk.tab] || "Other";
+    // Try to lookup info by the container id (slot ids like "compare-country-heatmap-a" won't match;
+    // fall back to the parent container id).
+    let info = (typeof infoEntryFor === "function" ? infoEntryFor(id) : null) || null;
+    if (!info) {
+      const base = id.replace(/-[ab]$/, "");
+      info = (typeof infoEntryFor === "function" ? infoEntryFor(base) : null) || {};
+    }
+    grouped[cat].push({ kind: "html", id, title: blk.title || id, info, html: blk.html });
+  });
+
+  return EXPORT_CATEGORY_ORDER.filter(c => grouped[c].length).map(c => ({ category: c, items: grouped[c] }));
+}
+
+function buildExportHTML(images, htmlBlocks, forPrint) {
+  const now = new Date();
+  const date = now.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  const time = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+  const stacksLabels = (typeof stacks !== "undefined" && stacks.length) ? stacks.map(s => s.label) : [];
+  const stacksList = stacksLabels.join(" · ");
+  const allRows = getFilteredRows();
+  const totalRepos = allRows.length;
+  const adoptedRepos = allRows.filter(r => r._adopted).length;
+  const visualCount = Object.keys(images || {}).length + Object.keys(htmlBlocks || {}).length;
+
+  const kpis = kpiCardsForExport();
+  const sections = categorizeChartsForExport(images, htmlBlocks);
+
+  const kpiHTML = kpis.length
+    ? `<section class="kpi-section">
+         <h2>At a glance</h2>
+         <div class="kpi-grid">
+           ${kpis.map(k => `
+             <div class="kpi">
+               <div class="kpi-label">${escapeHtmlExport(k.label)}</div>
+               <div class="kpi-value">${escapeHtmlExport(k.value)}</div>
+               <div class="kpi-sub">${escapeHtmlExport(k.sub)}</div>
+             </div>`).join("")}
+         </div>
+       </section>` : "";
+
+  const summaryHTML = `
+    <section class="summary-section${forPrint ? " avoid-break" : ""}">
+      <h2>Summary by stack</h2>
+      <p class="section-intro">Adoption rate = share of repos where any named AI coding tool was detected. The 95% confidence range shows the margin of uncertainty.</p>
+      <table class="summary-table">
+        <thead>
+          <tr><th>Stack</th><th>Repos</th><th>Adopters</th><th>Adoption rate</th><th>95% CI</th></tr>
+        </thead>
+        <tbody>${summaryTableRowsHTML()}</tbody>
+      </table>
+    </section>`;
+
+  const extraTablesHTML = [
+    datasetsTableHTML(),
+    adoptionDepthTableHTML(),
+    topAgentsTableHTML(),
+    countryReachTableHTML(),
+  ].join("");
+
+  const chartSections = sections.map(({ category, items }, catIdx) => `
+    <section class="category-section${forPrint && catIdx > 0 ? " page-break" : ""}">
+      <h2 class="category-title">${escapeHtmlExport(category)} <span class="category-count">${items.length} ${items.length === 1 ? "visual" : "visuals"}</span></h2>
+      ${items.map(it => `
+        <article class="chart-card${forPrint ? " avoid-break" : ""}">
+          <h3>${escapeHtmlExport(it.title)}</h3>
+          ${it.info && (it.info.what || it.info.howTo || it.info.why) ? `
+            <div class="chart-desc">
+              ${it.info.what  ? `<div class="desc-row"><span class="desc-label">What it shows</span><p>${escapeHtmlExport(it.info.what)}</p></div>` : ""}
+              ${it.info.howTo ? `<div class="desc-row"><span class="desc-label">How to read it</span><p>${escapeHtmlExport(it.info.howTo)}</p></div>` : ""}
+              ${it.info.why   ? `<div class="desc-row"><span class="desc-label">Why it matters</span><p>${escapeHtmlExport(it.info.why)}</p></div>` : ""}
+            </div>` : ""}
+          ${it.kind === "img" && it.img
+            ? `<div class="chart-img-wrap"><img src="${it.img}" alt="${escapeHtmlExport(it.title)}"></div>`
+            : it.kind === "html" && it.html
+              ? `<div class="chart-html-wrap">${it.html}</div>`
+              : `<p class="no-data">No chart data available.</p>`}
+        </article>`).join("")}
+    </section>`).join("");
+
+  const coverHTML = `
+    <section class="cover${forPrint ? " page-break" : ""}">
+      <div class="cover-brand">gitcorpus.</div>
+      <div class="cover-subtitle">Cross-Stack AI Adoption Report</div>
+      <div class="cover-divider"></div>
+      <div class="cover-meta">
+        <div class="cover-row"><span class="cover-row-label">Stacks compared</span><span class="cover-row-value">${escapeHtmlExport(stacksList || "—")}</span></div>
+        <div class="cover-row"><span class="cover-row-label">Repositories</span><span class="cover-row-value">${totalRepos.toLocaleString()}</span></div>
+        <div class="cover-row"><span class="cover-row-label">Adopters</span><span class="cover-row-value">${adoptedRepos.toLocaleString()}${totalRepos ? ` <span class="cover-row-sub">(${(adoptedRepos / totalRepos * 100).toFixed(1)}%)</span>` : ""}</span></div>
+        <div class="cover-row"><span class="cover-row-label">Visuals included</span><span class="cover-row-value">${visualCount}</span></div>
+        <div class="cover-row"><span class="cover-row-label">Generated</span><span class="cover-row-value">${escapeHtmlExport(date)} · ${escapeHtmlExport(time)}</span></div>
+      </div>
+      <div class="cover-footer">A cross-ecosystem view of AI coding-agent adoption, assembled from on-demand GitHub detection runs.</div>
+    </section>`;
+
+  const css = `
+    *{box-sizing:border-box}
+    :root{--brand:#1d3557;--text:#201d16;--muted:#6d6554;--border:#e2dbc6;--surface:#fffdf8;--surface-alt:#f7f4ec;--accent-soft:#eef1f6}
+    html,body{margin:0;padding:0}
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--surface-alt);color:var(--text);font-size:14px;line-height:1.55}
+    .page{max-width:900px;margin:0 auto;padding:3rem 2.5rem}
+    h1,h2,h3,h4{color:var(--brand);margin:0;font-weight:700;letter-spacing:.005em}
+    h2{font-size:1.5rem;margin:0 0 .75rem;padding-bottom:.4rem;border-bottom:2px solid var(--brand)}
+    h3{font-size:1.1rem;margin:0 0 .4rem}
+    a{color:var(--brand)}
+    code{background:var(--accent-soft);padding:.05em .3em;border-radius:3px;font-size:.88em}
+    /* Cover */
+    .cover{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4rem 3rem;margin-bottom:2.5rem;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+    .cover-brand{font-size:3rem;font-weight:800;color:var(--brand);letter-spacing:-.02em;margin-bottom:.5rem}
+    .cover-subtitle{font-size:1.3rem;color:var(--text);font-weight:500;margin-bottom:1.5rem}
+    .cover-divider{width:80px;height:3px;background:var(--brand);margin:0 auto 2rem;border-radius:2px}
+    .cover-meta{max-width:520px;margin:0 auto;text-align:left;background:var(--surface-alt);padding:1.25rem 1.5rem;border-radius:8px}
+    .cover-row{display:flex;justify-content:space-between;padding:.4rem 0;border-bottom:1px dashed var(--border)}
+    .cover-row:last-child{border-bottom:none}
+    .cover-row-label{color:var(--muted);font-size:.85rem;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+    .cover-row-value{color:var(--text);font-weight:500}
+    .cover-footer{margin-top:2rem;color:var(--muted);font-size:.9rem;font-style:italic;max-width:560px;margin-left:auto;margin-right:auto}
+    /* KPIs */
+    .kpi-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.75rem 2rem;margin-bottom:2rem}
+    .kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-top:1rem}
+    .kpi{background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:1rem 1.1rem}
+    .kpi-label{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;margin-bottom:.35rem}
+    .kpi-value{font-size:1.6rem;font-weight:800;color:var(--brand);line-height:1.1;margin-bottom:.25rem}
+    .kpi-sub{font-size:.78rem;color:var(--muted);line-height:1.35}
+    /* Summary table */
+    .summary-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.75rem 2rem;margin-bottom:2rem}
+    .section-intro{color:var(--muted);font-size:.9rem;margin:0 0 1rem}
+    .summary-table{width:100%;border-collapse:collapse;font-size:.92rem}
+    .summary-table th{background:var(--brand);color:#fff;padding:.65rem .75rem;text-align:left;font-weight:600;font-size:.82rem;text-transform:uppercase;letter-spacing:.04em}
+    .summary-table th:not(:first-child){text-align:right}
+    .summary-table td{padding:.6rem .75rem;border-bottom:1px solid var(--border)}
+    .summary-table td.stack-cell{font-weight:600;color:var(--brand)}
+    .summary-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+    .summary-table td.muted{color:var(--muted);font-size:.85rem}
+    .summary-table tr:last-child td{border-bottom:none}
+    /* Chart categories */
+    .category-section{margin-bottom:2.5rem}
+    .category-title{margin-bottom:1.25rem}
+    .chart-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.5rem 1.75rem;margin-bottom:1.5rem;box-shadow:0 1px 4px rgba(0,0,0,.03)}
+    .chart-card h3{color:var(--brand);margin-bottom:.9rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
+    .chart-desc{margin-bottom:1.1rem}
+    .desc-row{margin-bottom:.55rem}
+    .desc-row:last-child{margin-bottom:0}
+    .desc-label{display:inline-block;font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--brand);background:var(--accent-soft);padding:.15rem .5rem;border-radius:3px;margin-right:.5rem;vertical-align:middle}
+    .desc-row p{display:inline;margin:0;color:var(--text);font-size:.92rem;line-height:1.5}
+    .chart-img-wrap{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#fff}
+    .chart-img-wrap img{width:100%;height:auto;display:block}
+    .chart-html-wrap{border:1px solid var(--border);border-radius:6px;padding:.9rem;background:#fff;overflow-x:auto}
+    .chart-html-wrap table{border-collapse:collapse;font-size:.82rem;margin:0 auto}
+    .chart-html-wrap th,.chart-html-wrap td{padding:.35rem .55rem;border:1px solid var(--border);text-align:center;font-variant-numeric:tabular-nums}
+    .chart-html-wrap th{background:var(--accent-soft);color:var(--brand);font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.03em}
+    .chart-html-wrap tr th:first-child,.chart-html-wrap tr td:first-child{text-align:left;font-weight:600;color:var(--brand);background:var(--surface-alt)}
+    .chart-html-wrap .heatmap-cell{color:#201d16;font-weight:500}
+    .chart-html-wrap button,.chart-html-wrap .compare-info-btn,.chart-html-wrap .compare-dl-btn,.chart-html-wrap select{display:none !important}
+    .no-data{color:var(--muted);font-style:italic;padding:1rem;text-align:center}
+    .category-count{display:inline-block;margin-left:.5rem;font-size:.7rem;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;background:var(--surface-alt);padding:.15rem .5rem;border-radius:3px;border:1px solid var(--border);vertical-align:middle}
+    /* Extras */
+    .cover-row-sub{color:var(--muted);font-weight:500;font-size:.9em;margin-left:.3rem}
+    .muted-inline{color:var(--muted);font-size:.82em;margin-left:.2rem}
+    .summary-table td.file-cell{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;word-break:break-all}
+    .agent-chip{display:inline-flex;align-items:baseline;gap:.35rem;background:var(--surface-alt);border:1px solid var(--border);color:var(--brand);padding:.15rem .55rem;border-radius:4px;font-size:.82rem;font-weight:600;margin:.1rem .25rem .1rem 0;line-height:1.5}
+    .agent-chip-n{color:var(--muted);font-weight:500;font-size:.78rem}
+    /* Footer */
+    .doc-footer{margin-top:3rem;padding-top:1.25rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:.82rem}
+    .doc-footer .brand{color:var(--brand);font-weight:700}
+    /* Print */
+    .page-break{page-break-before:always}
+    .avoid-break{page-break-inside:avoid}
+    ${forPrint ? `
+      @page{size:A4;margin:14mm 14mm 18mm 14mm}
+      @media print{
+        body{background:#fff}
+        .page{max-width:none;margin:0;padding:0}
+        .cover{box-shadow:none;border-color:#d0c8ae;margin-bottom:0}
+        .kpi-section,.summary-section,.chart-card{box-shadow:none;break-inside:avoid;page-break-inside:avoid}
+        .kpi-grid{grid-template-columns:repeat(2,1fr)}
+        .cover-footer{font-style:normal}
+      }
+    ` : ""}
+  `;
+
+  return `<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cross-Stack AI Adoption Report — gitcorpus.</title>
+<style>${css}</style>
+</head><body>
+<div class="page">
+  ${coverHTML}
+  ${kpiHTML}
+  ${summaryHTML}
+  ${extraTablesHTML}
+  ${chartSections}
+  <div class="doc-footer">
+    <span class="brand">gitcorpus.</span>
+    <span>Cross-Stack AI Adoption · ${escapeHtmlExport(date)}</span>
+  </div>
+</div>
 </body></html>`;
 }
 
-function exportHTML() {
-  const images = captureCharts();
-  const blob = new Blob([buildExportHTML(images, false)], { type: "text/html;charset=utf-8" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  a.download = `cross-stack-${new Date().toISOString().slice(0,10)}.html`; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+function setExportBusy(isBusy) {
+  document.querySelectorAll("#btn-export-html, #btn-export-pdf").forEach(btn => {
+    if (!btn) return;
+    btn.disabled = !!isBusy;
+    if (isBusy) {
+      if (!btn.dataset._origLabel) btn.dataset._origLabel = btn.textContent;
+      btn.textContent = "Preparing…";
+    } else if (btn.dataset._origLabel) {
+      btn.textContent = btn.dataset._origLabel;
+      delete btn.dataset._origLabel;
+    }
+  });
 }
-function exportPDF() {
-  const images = captureCharts();
-  const win = window.open("", "_blank");
-  if (!win) { alert("Allow pop-ups to export PDF, then try again."); return; }
-  win.document.write(buildExportHTML(images, true));
-  win.document.close();
-  win.addEventListener("load", () => setTimeout(() => { win.focus(); win.print(); }, 400));
+
+async function exportHTML() {
+  setExportBusy(true);
+  showLoader("Preparing HTML report…");
+  try {
+    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Capturing all visuals…");
+    const { images, htmlBlocks } = await captureAllVisuals();
+    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Building document…");
+    const blob = new Blob([buildExportHTML(images, htmlBlocks, false)], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `gitcorpus_cross-stack_${new Date().toISOString().slice(0,10)}.html`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } finally {
+    hideLoader();
+    setExportBusy(false);
+  }
+}
+async function exportPDF() {
+  setExportBusy(true);
+  showLoader("Preparing PDF…");
+  try {
+    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Capturing all visuals…");
+    const { images, htmlBlocks } = await captureAllVisuals();
+    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Opening print window…");
+    const win = window.open("", "_blank");
+    if (!win) { alert("Allow pop-ups to export PDF, then try again."); return; }
+    win.document.write(buildExportHTML(images, htmlBlocks, true));
+    win.document.close();
+    win.addEventListener("load", () => setTimeout(() => { win.focus(); win.print(); }, 500));
+  } finally {
+    hideLoader();
+    setExportBusy(false);
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -4932,7 +5747,7 @@ document.querySelectorAll(".compare-tab").forEach(btn => {
     btn.classList.add("active"); btn.setAttribute("aria-selected","true");
     activeTab = btn.dataset.tab;
     document.getElementById("tab-" + activeTab).hidden = false;
-    renderActiveTab();
+    withLoader(`Loading ${btn.textContent.trim()}…`, renderActiveTab);
   });
 });
 
@@ -5012,11 +5827,13 @@ document.getElementById("compare-clear-all")?.addEventListener("click", clearAll
     if (!runId || !stack) return;
     loadBtn.disabled = true;
     status.textContent = "Fetching dataset…";
+    showLoader(`Fetching detection #${runId}…`);
     try {
       const url = `/runs/${encodeURIComponent(runId)}/export?format=comparison&stack=${encodeURIComponent(stack)}`;
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const csvText = await resp.text();
+      _loaderState.labelEl && (_loaderState.labelEl.textContent = "Parsing results…");
       const rows = await new Promise((res) => {
         Papa.parse(csvText, { header: true, skipEmptyLines: true, complete: r => res(r.data) });
       });
@@ -5031,6 +5848,7 @@ document.getElementById("compare-clear-all")?.addEventListener("click", clearAll
     } catch (err) {
       status.textContent = `Failed: ${err.message || err}`;
     } finally {
+      hideLoader();
       syncEnabled();
     }
   });
