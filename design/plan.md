@@ -1,5 +1,7 @@
 # Implementation Plan: gitcorpus
 
+> **Status check (2026-12-03):** Since it was frozen, discovery moved from REST search to GraphQL search (2026-10-08) and coding-agent detection was built (detection runs with `api`, `git` and `hybrid` sources, frozen trace packs, Analysis and Compare stacks). The Redis shard queue and the REST search paging path were removed with the GraphQL engine. This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Branch**: `001-gitcorpus` | **Date**: 2026-09-29 (updated 2026-10-04) | **Spec**: [spec.md](./spec.md)
 
 **Status: historical plan of record.** This is the plan the build followed. Where reality diverged, the deviations are recorded in `../docs/environment.md` (stack/environment) and `../docs/development-log.md` (outcomes and rulings R1–R58); the inline corrections below keep the plan from misleading a reader. Read `how-the-data-flows.md` before this document.

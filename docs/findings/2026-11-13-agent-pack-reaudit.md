@@ -1,5 +1,7 @@
 # Coding-Agent Pack Re-audit: Final 78-Family Proposal
 
+> **Status check (2026-12-03):** Implemented: this proposal became pack `2026-11-14`, and `2026-11-15`/`2026-12-01` build on it. "Report only; no pack or detector changes" below describes the state on 2026-11-13. Current packs: [`../trace-packs.md`](../trace-packs.md). This is a dated record; for the current state see the [README](../../README.md).
+
 **Status:** final re-audit decision; supersedes the provisional 63 → 90 proposal  
 **Research date:** 2026-11-13  
 **Replit addendum:** official project/checkpoint contracts and product-controlled SCM markers move Replit Agent into the current-schema-safe additions  

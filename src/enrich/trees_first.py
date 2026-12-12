@@ -25,6 +25,9 @@ class FilePresence:
     paths: frozenset[str]
     truncated: bool
     source: str
+    # The tree object and ref the listing came from (None when not fetched by tree).
+    tree_sha: str | None = None
+    ref: str | None = None
 
     def has(self, path: str) -> bool:
         return path in self.paths
@@ -147,4 +150,6 @@ def fetch_tree(
         paths=frozenset(paths),
         truncated=truncated,
         source="tree",
+        tree_sha=payload.get("sha") if isinstance(payload.get("sha"), str) else None,
+        ref=ref,
     )

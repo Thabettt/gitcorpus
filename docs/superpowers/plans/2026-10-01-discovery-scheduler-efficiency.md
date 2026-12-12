@@ -1,5 +1,7 @@
 # Discovery & Scheduler Efficiency Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the 2026-10-01 efficiency pass. The REST `count_total` + `ShardPlanner` search path it tuned was replaced on 2026-10-08 by GraphQL discovery (`src/discover/graphql_search.py`); see `2026-10-08-graphql-discovery.md`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Remove the Θ(k²) ID accumulation, the unbounded `IN` parameter lists, and the eager shard-planner search-budget blowup in the discovery path.

@@ -23,11 +23,14 @@ SETTINGS_ENV: Mapping[str, str] = {
     "limiter_max_concurrent": "GITCORPUS_MAX_CONCURRENT",
     "discovery_concurrency": "GITCORPUS_DISCOVERY_CONCURRENCY",
     "detect_concurrency": "GITCORPUS_DETECT_CONCURRENCY",
-    "detect_token_mode": "GITCORPUS_DETECT_TOKEN_MODE",
+    "api_token_mode": "GITCORPUS_API_TOKEN_MODE",
 }
 
+# Older variable names still honoured when the new one is unset.
+DEPRECATED_ENV_ALIASES = {"api_token_mode": "GITCORPUS_DETECT_TOKEN_MODE"}
+
 _BOOL_FIELDS = frozenset({"graphql_batch", "adaptive"})
-_CHOICE_FIELDS = {"detect_token_mode": frozenset({"single", "pool4"})}
+_CHOICE_FIELDS = {"api_token_mode": frozenset({"single", "pool4"})}
 _DISCOVERY_CONCURRENCY_MAX = 64
 _DETECT_CONCURRENCY_MAX = 64
 
@@ -45,7 +48,7 @@ class RunSettings:
     limiter_max_concurrent: int = 10
     discovery_concurrency: int = 32
     detect_concurrency: int = 32
-    detect_token_mode: str = "single"
+    api_token_mode: str = "single"
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -74,8 +77,9 @@ def _parse_env(field: str, raw: str) -> object | None:
 
 def _env_overrides() -> dict[str, Any]:
     overrides: dict[str, Any] = {}
-    for field, variable in SETTINGS_ENV.items():
-        raw = os.environ.get(variable)
+    for field in SETTINGS_ENV:
+        variable = pinned_by(field)
+        raw = os.environ.get(variable) if variable else None
         if raw is None:
             continue
         parsed = _parse_env(field, raw)
@@ -84,10 +88,19 @@ def _env_overrides() -> dict[str, Any]:
     return overrides
 
 
+def pinned_by(field: str) -> str | None:
+    """The environment variable that pins ``field``, if any is set."""
+    variable = SETTINGS_ENV.get(field)
+    if variable is not None and os.environ.get(variable) is not None:
+        return variable
+    alias = DEPRECATED_ENV_ALIASES.get(field)
+    if alias is not None and os.environ.get(alias) is not None:
+        return alias
+    return None
+
+
 def env_pinned_fields() -> frozenset[str]:
-    return frozenset(
-        field for field, variable in SETTINGS_ENV.items() if os.environ.get(variable) is not None
-    )
+    return frozenset(field for field in SETTINGS_ENV if pinned_by(field) is not None)
 
 
 def load_run_settings(engine: Engine) -> RunSettings:

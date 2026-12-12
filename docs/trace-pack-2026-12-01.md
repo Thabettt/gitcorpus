@@ -1,6 +1,7 @@
 # Trace pack 2026-12-01
 
-**Status:** built; passes the release gate. **Not frozen** until the maintainer approves.
+**Status:** built, passes the release gate, and frozen (2026-12-01 04:43). Fixes go into a
+new version. Run 166 still shows its 2026-11-15 results until it is rebuilt.
 **Not yet validated by labelling.**
 **Schema:** v2, loaded by the lifecycle matcher.
 **Files:** [`packs/2026-12-01.json`](../packs/2026-12-01.json), source

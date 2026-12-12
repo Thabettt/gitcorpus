@@ -11,7 +11,7 @@ web
 Primary users are both equally, on the same single-operator console:
 
 1. Researcher building a defensible corpus: defines a filter, runs a live measurement, freezes results into a named corpus, exports / replays / diffs / cites with per-repo evidence.
-2. Operator running repeated measurements: monitors live phase progress with ETA, manages rate limits, resumes failed/stopped runs, audits calls, checks data quality, manages library / corpora / detections.
+2. Operator running repeated measurements: monitors live phase progress with ETA, manages rate limits, resumes failed/stopped runs, audits calls, checks data quality, manages library / corpora / detections, and reads analysis reports and cross-stack comparisons.
 
 Situation: localhost console (`127.0.0.1:8000`), single operator, laptop-friendly defaults with raised caps for corpus builds. Frequency ranges from one-off study frames to repeated same-filter measurements over time.
 
@@ -33,11 +33,11 @@ Neighbors it is not: one-off `gh search repos` scripts (same 1,000 cap, no virtu
 
 ## Operating Context
 
-Model: Search → Corpus → Detection. A Search queries GitHub live. Finished results freeze into a named Corpus. Detections scan a frozen corpus API-only (windowed depth, labelled as such).
+Model: Search → Corpus → Detection → Analysis. A Search queries GitHub live. Finished results freeze into a named Corpus. Detections scan a frozen search or corpus (or an imported repo list) through the GitHub API, a local clone, or a hybrid of the two (windowed depth, labelled as such). Analysis reports and the Compare stacks page read finished detections.
 
-Console routes (must all keep working): `/` dashboard, `/find` new search, `/runs` history, `/runs/{id}` detail + `/results` full table + `/diff` compare + `/detect` + clone controls, `/corpora`, `/filters` library, `/system` status/performance/limits, `/settings` caps, `/metrics`, `/health`.
+Console routes (must all keep working): `/` dashboard, `/find` new search, `/runs` history, `/runs/{id}` detail + `/results` full table + `/diff` compare + clone controls, `/corpora`, `/filters` library, `/detections` (with `/detections/new`, `/detections/from/{id}` options, `/detections/{id}` detail), `/analysis` (with `/analysis/{id}` report and `/analysis/{id}/dashboard`), `/compare` (Compare stacks), `/guide`, `/system` status/performance/limits, `/settings` caps, `/metrics`, `/health`. The navigation groups these as Collect (Searches, Corpora, Library), Study (Detections, Analysis, Compare stacks), and Help & settings (Guide, System), with a separate New search button.
 
-Workflows: define filter (Common/Advanced on one page) → Check matches → Run search (live, minutes, uses allowance) → watch phase progress (Finding / Saving details / Applying extra rules) → inspect What-happened counters → View all results (URL state) → Export / Clone / Freeze as corpus / Search again / Compare. Library stores recipes; System shows requests left / failures / median response.
+Workflows: define filter (Common/Advanced on one page) → Check matches → Run search (live, minutes, uses allowance) → watch phase progress (Finding repos / Fetching details / Saving details / Applying filters / Saving results) → inspect What-happened counters → View all results (URL state) → Export / Clone / Freeze as corpus / Search again / Compare. Library stores recipes; System shows requests left / failures / median response.
 
 Environment: PostgreSQL 17 + Redis 7 + GitHub token from environment only; `docker-compose.yml` for services; project-local PG + WSL Redis on Windows dev. No background pollers between measurements; one executor per run.
 
@@ -47,11 +47,11 @@ Confirmed functionality must remain absolutely unchanged in this redesign — vi
 
 Technical constraints (hard):
 
-- Stack stays: Python 3.12+, FastAPI + Uvicorn, Jinja2 + vendored htmx + hand-rolled CSS in `src/serve/static/app.css`. No Node, no CDN, no build step at runtime.
+- Stack stays: Python 3.12+, FastAPI + Uvicorn, Jinja2 + vendored htmx + vendored Chart.js + hand-rolled CSS in `src/serve/static/app.css`. No Node, no CDN, no build step at runtime. Known exception today: the Compare stacks page (`compare.html` / `compare.js`) loads PapaParse and two Chart.js plugins from jsDelivr and a world map from unpkg.
 - Read paths and forms keep working without JS (current behavior preserved).
 - Page, sort, page size stay in URL; CSRF-protected forms; TrustedHost allowlist; localhost default with no auth — do not expose without real auth in front.
 - Tokens only in environment; audit logs store fingerprint only; filter-spec files reject token-like fields.
-- Dark mode, keyboard shortcuts (`/`, `g h/f/r/l`, `j`/`k`, `Enter`, `?`, `Esc`), `aria-current`, dialog focus trap, status text not color-only — all preserved.
+- Dark mode, keyboard shortcuts (`g` then `h`/`n`/`s`/`c`/`l`/`d`/`a`, `j`/`k`, `Enter`, `?`, `Esc`), `aria-current`, dialog focus trap, status text not color-only — all preserved.
 - Undecided: exact redesign scope order (full console vs dashboard + tables + forms first) — visual-only either way.
 
 ## Brand Commitments

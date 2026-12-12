@@ -1,5 +1,7 @@
 # Tasks: gitcorpus
 
+> **Status check (2026-12-03):** Since it was frozen, discovery moved from REST search to GraphQL search (2026-10-08) and coding-agent detection was built (detection runs with `api`, `git` and `hybrid` sources, frozen trace packs, Analysis and Compare stacks). Phase 6's trace-pack task is effectively superseded by the detection work; the history, crates, snowball and validation tracks are not built. This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Input**: Design documents from `design/` (spec.md user stories US1–US3, plan.md structure, data-model.md entities, contracts/search-api.md)
 
 **Prerequisites**: plan.md (required), spec.md (required for user stories), research.md, data-model.md, contracts/

@@ -1,5 +1,7 @@
 # Findings — GitHub Search Repos API Research for gitcorpus
 
+> **Status check (2026-12-03):** gitcorpus was built as a live-only tool, not the continuous crawler this research planned for: every search runs live at `ran_at`, with no background polling or watermarks between runs. Discovery uses GitHub's GraphQL `search` connection (paid from the GraphQL points meter), not REST search, and the `since` scan and org enumeration are not reachable from the app. Coding-agent detection was added on top. The GitHub API facts below are dated research; for the current state of the code see the [README](../README.md).
+
 **Project**: gitcorpus — a planned continuous, large-scale GitHub repository discovery crawler. **Date**: 2026-09-29. **Live re-verification**: 2026-10-06/07 against the live API — probe-confirmed facts are marked with that date. **Method**: parallel research agents + live docs verification (dispatching-parallel-agents + last30days-style online reading; all sources accessed 2026-09-29 unless noted).
 
 ## The one-paragraph version

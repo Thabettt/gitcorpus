@@ -1,5 +1,7 @@
 # Overnight Queue Execution Report — 2026-10-02/03
 
+> **Status check (2026-12-03):** Execution record from the 2026-10-02/03 overnight run. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Status:** all four enabled phases completed. No stop condition fired; no `queue-stop.md` was written.
 **Branch:** `quality-hardening` (never switched, rebased, or pushed). **Range:** `9f32d58` → `e21143e` (24 commits).
 **Environment:** Postgres and Redis reachable; `TEST_DATABASE_URL` ends `_test`; tests run with `GITCORPUS_REQUIRE_TEST_DB=1` so DB tests cannot silently skip.

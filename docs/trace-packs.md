@@ -37,7 +37,8 @@ covered, widened, added, or rejected with a ledger entry.
 renamed. It fixes two bugs in the 11-15 builder: 17 adjacent and watch rules filed under
 Aider, and rules for the same file that disagreed on lifecycle. It also brings the first
 use of the `deprecated` status, for `.cursorrules` and the OpenHands `skills/` and
-`microagents/` folders. Details are on [`trace-pack-2026-12-01.md`](trace-pack-2026-12-01.md).
+`microagents/` folders. It was frozen on 2026-12-01. Details are on
+[`trace-pack-2026-12-01.md`](trace-pack-2026-12-01.md).
 From this version the release gate also checks that rules agree with each other.
 
 ### Families and agents (schema v2)

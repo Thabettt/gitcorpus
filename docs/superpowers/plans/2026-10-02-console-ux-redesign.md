@@ -1,5 +1,7 @@
 # Console UX Redesign Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-03. The navigation has changed since: it is grouped into Collect (Searches, Corpora, Library), Study (Detections, Analysis, Compare stacks) and Help & settings (Guide, System), with a separate New search button. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Turn the approved UX flow (`design/console-ux-redesign.md`) into reality: a job-first hub with plain-language naming, explained actions/counts/statuses, a System page with the status dot, a restructured New search page, a readable search workspace with a full results page, corpora freezing, and a runnable Library.

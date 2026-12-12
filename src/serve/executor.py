@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import csv
+import functools
 import hashlib
 import itertools
 import json
 import logging
+import os
 import queue
 import re
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -15,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import Engine
 
@@ -88,6 +92,11 @@ def _default_runner(run_id: int, filter_spec: dict) -> RunPayload:
 
 
 def _error_message(exc: BaseException) -> str:
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return (
+            "could not reach GitHub: the connection kept timing out or being refused, "
+            "even after retrying for several minutes; check the network, then press Resume"
+        )
     text = f"{type(exc).__name__}: {exc}"
     text = text.split("\n", 1)[0]
     for marker in ("{", "Validation Failed", "upstream"):
@@ -387,6 +396,64 @@ def _write_detections(path: Path, rows: Iterable[dict]) -> None:
             writer.writerow(evidence_csv_row(row))
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@functools.cache
+def code_version() -> dict[str, object]:
+    """The gitcorpus commit this process runs (roadmap R10).
+
+    ``GITCORPUS_CODE_VERSION`` pins it for installs without a git checkout.
+    ``dirty`` is true when files under ``src``, ``scripts`` or ``packs`` differ
+    from the commit (untracked ones included), so a result can never silently
+    claim a clean version. Taken once, when this module loads, so a checkout made
+    while the server runs cannot relabel the code that is actually running.
+    """
+    pinned = os.environ.get("GITCORPUS_CODE_VERSION")
+    if pinned:
+        return {"commit": pinned, "dirty": None}
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout.strip()
+        status = subprocess.run(
+            # Untracked files count: a new module under src/ changes what runs.
+            [
+                "git",
+                "status",
+                "--porcelain",
+                "--",
+                "src",
+                "scripts",
+                "packs",
+                # Labelling sheets are data written next to the packs, not code.
+                ":(exclude)packs/validation",
+            ],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": None, "dirty": None}
+    return {"commit": commit or None, "dirty": bool(status.strip())}
+
+
+_CODE_VERSION_AT_IMPORT = code_version()
+
+
+def _with_code_version(summary: dict | None) -> dict | None:
+    if not isinstance(summary, dict):
+        return summary
+    return {**summary, "code_version": code_version()}
+
+
 def _write_bundle(run: dict, payload: RunPayload, runs_root: str) -> str:
     directory = Path(runs_root) / run["filter_hash"] / str(run["id"])
     directory.mkdir(parents=True, exist_ok=True)
@@ -395,6 +462,7 @@ def _write_bundle(run: dict, payload: RunPayload, runs_root: str) -> str:
         "filter_hash": run["filter_hash"],
         "run_id": run["id"],
         "ran_at": datetime.now(UTC).isoformat(),
+        "code_version": code_version(),
         "api_version": run["api_version"],
         "total_count": payload.total_count,
         "fetched": payload.fetched,
@@ -526,7 +594,11 @@ def execute_run(
                     skipped=payload.skipped or 0,
                     incomplete_shards=1 if payload.incomplete else 0,
                     bundle_dir=bundle_dir,
-                    result_summary=payload.result_summary,
+                    result_summary=_with_code_version(
+                        {**(payload.result_summary or {}), "warnings": list(payload.warnings)}
+                        if payload.warnings
+                        else payload.result_summary
+                    ),
                     finished_at=func.now(),
                     error=None,
                     progress_phase=None,

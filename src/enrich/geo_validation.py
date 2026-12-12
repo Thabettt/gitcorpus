@@ -25,11 +25,11 @@ from datetime import UTC, datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from enrich.geo_resolver import (
     GEO_RESOLVER_VERSION,
     KNOWN_ISO_CODES,
+    blog_hostname,
     normalize_location,
     resolve_location,
 )
@@ -139,9 +139,7 @@ def _normalized_owner_type(value: object) -> str:
 def website_tld(value: object) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
-    raw = value.strip()
-    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-    host = (parsed.hostname or "").strip(".").lower()
+    host = (blog_hostname(value.strip()) or "").strip(".").lower()
     return host.rsplit(".", 1)[-1] if "." in host else None
 
 

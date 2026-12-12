@@ -531,37 +531,6 @@ def _size_vs_adoption(
     return {"buckets": buckets, "agents": top_agents}
 
 
-def _agent_debut(engine: Engine, run_id: int) -> list[dict[str, Any]]:
-    rows = _mappings(
-        engine,
-        "SELECT a.agent,"
-        " min(NULLIF(i.detection->>'first_signal_at', '')::timestamptz) AS earliest_signal,"
-        " min(r.created_at) AS earliest_repo_created,"
-        " count(*) AS repos,"
-        " count(*) FILTER (WHERE NULLIF(i.detection->>'first_signal_at', '') IS NOT NULL)"
-        "   AS dated_repos"
-        " FROM run_items i"
-        " LEFT JOIN repos r ON r.id = i.repo_id"
-        " CROSS JOIN LATERAL jsonb_array_elements_text("
-        "   COALESCE(i.detection->'agents', '[]'::jsonb)"
-        " ) AS a(agent)"
-        " WHERE i.run_id = :run AND a.agent <> 'Generic'"
-        " GROUP BY a.agent"
-        " ORDER BY earliest_signal NULLS LAST, repos DESC, a.agent",
-        {"run": run_id},
-    )
-    return [
-        {
-            "agent": row["agent"],
-            "earliest_signal": _moment(row["earliest_signal"]),
-            "earliest_repo_created": _moment(row["earliest_repo_created"]),
-            "repos": int(row["repos"] or 0),
-            "dated_repos": int(row["dated_repos"] or 0),
-        }
-        for row in rows
-    ]
-
-
 _FINGERPRINT_CHANNELS = (
     ("file", "e.evidence->>'path'"),
     ("branch", "COALESCE(e.evidence->>'match', e.evidence->>'head')"),
@@ -646,20 +615,6 @@ def _income_groups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             -row["repos"],
         ),
     )
-
-
-def _pearson(points: list[tuple[float, float]]) -> float | None:
-    if len(points) < 3:
-        return None
-    n = len(points)
-    mean_x = sum(x for x, _ in points) / n
-    mean_y = sum(y for _, y in points) / n
-    cov = sum((x - mean_x) * (y - mean_y) for x, y in points)
-    var_x = sum((x - mean_x) ** 2 for x, _ in points)
-    var_y = sum((y - mean_y) ** 2 for _, y in points)
-    if var_x <= 0 or var_y <= 0:
-        return None
-    return cov / math.sqrt(var_x * var_y)
 
 
 def _country_wealth(engine: Engine, run_id: int, countries: list[dict[str, Any]]) -> dict:

@@ -309,6 +309,26 @@ def test_weak_blog_unmapped_tld_is_unmatched():
     assert resolve_location("Atlantis", blog=None).confidence == "unmatched"
 
 
+# Profile blog fields are free text. These are values urllib.parse rejects with
+# ValueError; the first (a WeChat account name with a full-width colon) failed
+# search #178 when it reached owner geo resolution.
+_UNPARSEABLE_BLOGS = ["公众号：Nas升级玩", "https://[broken", "["]
+
+
+@pytest.mark.parametrize("blog", _UNPARSEABLE_BLOGS)
+def test_unparseable_blog_is_no_signal(blog):
+    assert resolve_location("Atlantis", blog=blog).confidence == "unmatched"
+    assert resolve_location("Berlin, Germany", blog=blog) == resolve_location("Berlin, Germany")
+
+
+@pytest.mark.parametrize("blog", _UNPARSEABLE_BLOGS)
+def test_resolve_many_tolerates_an_unparseable_blog(clean: Engine, fresh_memo, blog):
+    from enrich.geo_resolver import _owner_cache_key, resolve_many
+
+    results = resolve_many(clean, ["Atlantis"], blogs=[blog])
+    assert results[_owner_cache_key("Atlantis", blog, None)].confidence == "unmatched"
+
+
 def test_weak_timezone_single_country_band():
     assert resolve_location("Atlantis", tz_offset=5.75) == GeoResult("NP", "weak", "Atlantis")
     assert resolve_location("Atlantis", tz_offset=3.5) == GeoResult("IR", "weak", "Atlantis")

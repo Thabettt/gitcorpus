@@ -1,5 +1,7 @@
 # Detect fast transport — Phase 1–3 implementation plan (2026-10-17)
 
+> **Status check (2026-12-03):** Implemented 2026-10-17 (`tree:0` PR fetches, inline commit reads, opt-in walk verification via `GITCORPUS_WALK_VERIFY_PCT`). The worktree paths below no longer exist. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Goal:** execute the accepted optimization report (verified against HEAD `32b7c86`) inside the
 existing detection pipeline, with byte-identical evidence and the existing gates as the proof:
 kill walk-verify spawns, fold commit reads into the walker, restore `tree:0` PR fetches behind

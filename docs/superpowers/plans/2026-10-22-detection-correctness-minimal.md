@@ -1,5 +1,7 @@
 # Detection Correctness Minimal Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-22 (per-PR walk failure isolation and the `HEAD` walk-equivalence gate). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Fix the two cheap accuracy defects found in run 101 and extend the walk-equivalence gate to default-branch `HEAD`, without changing walker output or scan speed.

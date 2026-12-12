@@ -1,5 +1,7 @@
 # Git-First (Local Clone) Detection Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-16. Since then a third method, `hybrid` (git plus a PR-metadata GraphQL sidecar), was added, git/hybrid runs checkpoint each finished repo, and the options page moved to `/detections/from/{id}`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add **a second, user-selectable detection method — local clone ("git")** — alongside the existing GitHub API method, which stays the default and is never replaced. Git mode downloads each repository with lean git clones and matches entirely locally: zero API calls, ~1 h and ~4 GB for the 17.7k-repo corpus, measured at 99.5% repo coverage against the API run. Both methods produce identical evidence/rollup/summary schemas and pass through the same executor seams.

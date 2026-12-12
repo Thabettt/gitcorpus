@@ -29,6 +29,14 @@ def _reset_flush_state():
     detect_module._FLUSH_STATE["phase"] = "idle"
 
 
+@pytest.fixture(autouse=True)
+def _one_configured_token(monkeypatch):
+    # Starting an API detection checks the configured token count first, so
+    # these tests must not depend on the developer's real GITHUB_TOKEN(S).
+    monkeypatch.delenv("GITHUB_TOKENS", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+
+
 @pytest.fixture()
 def clean(clean_db):
     return clean_db(
@@ -408,7 +416,7 @@ def test_start_detection_records_fast_mode_and_shows_it(clean):
 def test_start_pool4_detection_rejects_two_or_three_configured_tokens(clean, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKENS", "token-one,token-two")
     monkeypatch.setenv("GITHUB_TOKEN", "single-token-is-ignored")
-    update_run_settings(clean, {"detect_token_mode": "pool4"})
+    update_run_settings(clean, {"api_token_mode": "pool4"})
     client = make_client(clean)
     source = seed_find_run(clean)
     seed_pack(clean)
@@ -425,6 +433,28 @@ def test_start_pool4_detection_rejects_two_or_three_configured_tokens(clean, mon
     assert response.status_code == 400
     assert "exactly four" in response.text.lower()
     assert "found 2" in response.text
+    with clean.connect() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM runs WHERE kind = 'detect'")) == 0
+
+
+def test_start_single_token_detection_rejects_when_no_token_is_configured(clean, monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKENS", raising=False)
+    client = make_client(clean)
+    source = seed_find_run(clean)
+    seed_pack(clean)
+    client.get(f"/detections/from/{source}")
+    response = client.post(
+        f"/detections/from/{source}",
+        data={
+            "csrf": csrf_token(client),
+            "pack_version": "test-pack",
+            "channels": ["file"],
+            "source": "api",
+        },
+    )
+    assert response.status_code == 400
+    assert "needs at least one configured GitHub token" in response.text
     with clean.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM runs WHERE kind = 'detect'")) == 0
 

@@ -69,7 +69,7 @@ from serve.pages import (
     validate_csrf,
 )
 from serve.payload_cache import CACHE_TTL_SECONDS, RunPayloadCache
-from serve.runner import apply_sort, build_deps
+from serve.runner import apply_sort
 from serve.runs import RunNotReadyError, export_run, latest_run_for_hash
 from serve.settings import register_settings
 from serve.system import register_system
@@ -411,20 +411,28 @@ def create_app(
             def runner(run_id: int, filter_spec: dict) -> RunPayload:
                 from serve.filter_spec import parse_filter_spec
                 from serve.runner import run_filter, runner_config_from
+                from serve.search_credentials import build_search_deps, start_pool_stats_writer
                 from store.settings import load_run_settings
 
                 settings = load_run_settings(background_engine_for())
-                deps = build_deps(
-                    background_engine_for(), max_concurrent=settings.limiter_max_concurrent
+                deps, pool = build_search_deps(background_engine_for(), settings)
+                config = runner_config_from(settings)
+                config.pool = pool
+                stop_stats = (
+                    start_pool_stats_writer(background_engine_for(), run_id, pool)
+                    if pool is not None
+                    else None
                 )
                 try:
                     return run_filter(
                         deps,
                         parse_filter_spec(filter_spec),
-                        config=runner_config_from(settings),
+                        config=config,
                         run_id=run_id,
                     )
                 finally:
+                    if stop_stats is not None:
+                        stop_stats()
                     deps.client.close()
 
             return runner
@@ -992,8 +1000,7 @@ def create_app(
                     "error": "invalid_param",
                     "param": "format",
                     "hint": (
-                        "format must be one of: json, csv, detections, "
-                        "detections-json, comparison"
+                        "format must be one of: json, csv, detections, detections-json, comparison"
                     ),
                 },
             )

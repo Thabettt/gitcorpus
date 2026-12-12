@@ -51,6 +51,7 @@ _REPO_FIELDS: tuple[str, ...] = (
 )
 _COPY_FIELDS: tuple[str, ...] = _REPO_FIELDS + ("indexed_at",)
 _COPY_BATCH = 1000
+_OWNERS_LOCK = 0x6F776E657273  # "owners": the advisory lock that serialises owner upserts
 
 
 @dataclass
@@ -255,6 +256,10 @@ def _upsert_owners(
 ) -> None:
     if not owners:
         return
+    # Read-then-write: discovery shards flush in parallel, and one owner can have
+    # repos in several shards. Without serialising, two flushes can both see a new
+    # owner as absent and collide on owners_login_key. The lock lasts until commit.
+    connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _OWNERS_LOCK})
     desired = {login.casefold(): (owner_id, login) for owner_id, (login, *_) in owners.items()}
     holders = connection.execute(
         select(Owner.id, Owner.login).where(

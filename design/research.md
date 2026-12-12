@@ -1,5 +1,7 @@
 # Research: Decisions Distilled from findings/00–06
 
+> **Status check (2026-12-03):** D1's sharded REST search was replaced for filtered discovery by GitHub's GraphQL `search` connection on 2026-10-08 (same `q` syntax and 1,000-result cap, paid from the GraphQL points meter); the `since` cursor scan (its runner is quarantined) and org/user enumeration exist in `src/discover/` but are not reachable from the console or API. This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-09-29 (sources accessed 2026-09-29; numbers "as of" that date, re-verify quarterly). Each decision cites its finding; full URLs live in the finding cited. For the narrative behind these decisions, see `how-the-data-flows.md`.
 
 **The one-paragraph version**: this file is the decision record distilled from the findings — what we chose, why, and what we rejected. Read it as the rules of the build: dual discovery, immutable IDs, per-bucket pacing, live-only freshness, cost-ordered enrichment, and the legal invariants. Where a later ruling superseded a decision, the ruling wins and `../docs/development-log.md` is the record.

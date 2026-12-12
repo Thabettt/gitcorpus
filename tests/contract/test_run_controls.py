@@ -124,9 +124,10 @@ def test_running_status_partial_shows_progress_clock_eta_and_stop(clean, tmp_pat
     assert "Stop search" in html
     assert "3 / 10" in html
     assert "est." in html
-    assert "elapsed" in html
+    assert 'id="run-elapsed"' in html
     assert "truncated" not in html
-    assert "Found <strong>1000</strong>" in html
+    assert '<span class="tally-label">Found</span>' in html
+    assert '<strong class="tally-value">1,000</strong>' in html
     assert "Found <strong>300</strong>" in html  # raw fetched stays in technical details
 
     detail = client.get(f"/runs/{run_id}").text

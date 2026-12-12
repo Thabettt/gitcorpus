@@ -795,4 +795,5 @@ def test_compare_page_renders_the_upload_area_and_explains_the_csv(client: TestC
     assert 'id="compare-dropzone"' in html
     assert 'id="compare-file-input"' in html
     assert "Export for Compare stacks" in html
-    assert 'src="/static/compare.js"' in html
+    # The script URL carries a cache-busting version (`compare.js?v=...`).
+    assert 'src="/static/compare.js?v=' in html

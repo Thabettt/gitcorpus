@@ -1,5 +1,7 @@
 # gitcorpus Quality Hardening — Design Specification
 
+> **Status check (2026-12-03):** The "Proposed" status below is out of date: this design was approved and executed by 2026-10-02 (see `../plans/2026-10-02-quality-hardening-execution-report.md`). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date:** 2026-10-01
 **Status:** Proposed (awaiting sign-off; plans written alongside)
 **Scope:** All findings from the 2026-10-01 quality audit across architecture, web security, test suite, and operations/UX.

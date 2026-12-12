@@ -1,5 +1,7 @@
 # Plan: dead/private repos — skip + "unavailable" report (2026-10-17)
 
+> **Status check (2026-12-03):** Implemented: `GIT_ASKPASS` is cleared in `src/detect/gitio.py` and `src/enrich/cloner.py`, and dead or private repos are recorded as unavailable instead of retried. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 Context (detection run 93): cloning a repo deleted/privatized since discovery returns 401/404.
 Git then requests credentials; if the serve environment carries `GIT_ASKPASS`/`SSH_ASKPASS`,
 a Git-for-Windows askpass dialog pops and blocks that clone (1800s timeout, retried up to 4x).

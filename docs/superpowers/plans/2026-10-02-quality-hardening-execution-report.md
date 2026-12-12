@@ -1,5 +1,7 @@
 # gitcorpus Quality-Hardening Execution Report
 
+> **Status check (2026-12-03):** Execution record; the numbers are as measured on 2026-10-02 (the suite now collects 2,437 Python tests). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date:** 2026-10-02
 **Branch:** `quality-hardening` (off `main`; `main` untouched at `c6cb2df`)
 **Base commit:** `c6cb2df20e25b518653b5663ff6cf870677cd79d`

@@ -6,6 +6,7 @@
 **Artifact:** `packs/2026-11-14.json` (source: `packs/sources/2026-11-14/catalogue.json`)  
 **Current state:** schema v2 implemented; immutable JSON artifact built and all six formerly gated families activated  
 **Frozen predecessors:** `packs/2026-10-14.json` and `packs/2026-10-19.json`  
+**Successors:** `2026-11-15` (adds the remaining paper heuristics and issue rules) and `2026-12-01` (40 rule corrections), described in [`trace-packs.md`](trace-packs.md)  
 **Normative audit:** [`findings/2026-11-13-agent-pack-reaudit.md`](findings/2026-11-13-agent-pack-reaudit.md)  
 **Research methodology:** [`findings/2026-11-08-agent-fingerprint-methodology.md`](findings/2026-11-08-agent-fingerprint-methodology.md)
 
@@ -1156,7 +1157,7 @@ Unsupported or overly broad rules remain documented in a rejection ledger but do
 
 Preserving known false attribution would not preserve history; it would preserve an error.
 
-### 20.4 Proposed build command
+### 20.4 Build command
 
 ```powershell
 $env:PYTHONPATH = 'src'
@@ -1166,7 +1167,7 @@ $env:PYTHONPATH = 'src'
   --out packs\2026-11-14.json
 ```
 
-The builder and serializer must first be extended to retain lifecycle and semantic metadata. Building the old flat `{pattern, agent}` representation would lose the central historical/current distinction.
+The builder and serializer now retain lifecycle and semantic metadata (schema v2 in `src/detect/packs.py`); this command produced the committed artifact. Building the old flat `{pattern, agent}` representation would have lost the central historical/current distinction.
 
 ---
 
@@ -1240,6 +1241,12 @@ rules:
 ---
 
 ## 22. Implementation order
+
+> **Status (2026-12-03):** Phases 0–3 are implemented — the `2026-11-14` artifact has 78 active
+> families and the schema-v2 matcher and collectors are in `src/detect/`. Phase 4's replay was
+> done for later packs against stored run-101 evidence (`scripts/check_trace_pack.py --run`); the
+> labelled false-positive review has not been done (see the validation protocol in
+> [`trace-pack-2026-11-15.md`](trace-pack-2026-11-15.md)).
 
 ### Phase 0: correctness foundations
 
