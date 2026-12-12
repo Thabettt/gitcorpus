@@ -171,6 +171,11 @@
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Each tile = one agent family. Tile area = number of repos touching it across all three stacks. Color = pricing category from the codebook. Hover for counts.</p>
             <div class="compare-chart-wrap" style="height:520px"><canvas id="chart-agent-families-treemap"></canvas></div>
           </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Agent Debut Timeline <span class="muted" style="font-weight:400;font-size:.8rem">(when each top agent first landed — per stack)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each top agent, the horizontal bar spans from the earliest observed first-signal (P0) to the median (P50) across agentic repos in that stack. Hover for the full percentile breakdown including P10.</p>
+            <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-agent-debuts"></canvas></div>
+          </div>
         </div>
 
         <!-- ── Tab 3: Geography ──────────────────────────────────────────── -->
@@ -331,6 +336,11 @@
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Month-by-month inflow of agentic repos per country. Peaks mark acceleration events.</p>
             <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-top-countries-monthly"></canvas></div>
           </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption by Creation Cohort <span class="muted" style="font-weight:400;font-size:.8rem">(repos grouped by creation quarter)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each creation quarter, what share of repos went on to adopt an AI agent. Reveals whether adoption is concentrated in greenfield repos or spread across cohorts. Quarters with fewer than 20 repos per stack are omitted. Hover for the per-quarter sample size.</p>
+            <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-creation-cohorts"></canvas></div>
+          </div>
         </div>
 
         <!-- ── Tab 5: Size ───────────────────────────────────────────────── -->
@@ -400,6 +410,12 @@
             <div class="compare-chart-wrap"><canvas id="chart-license-adoption"></canvas></div>
           </div>
 
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption Intensity Distribution <span class="muted" style="font-weight:400;font-size:.8rem">(commit_ratio percentiles — agentic repos only)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, the distribution of <code>commit_ratio</code> (AI-authored share of recent commits) across agentic repos. Thick bar = IQR (P25–P75); thin bar = whiskers (P10–P90). Hover for the median and all percentiles.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-intensity-distribution"></canvas></div>
+          </div>
+
           <!-- JS/TS-only composition (seed-phase lockfile / language / size stratum) -->
           <div id="compare-jsts-composition" style="margin-top:2rem" hidden>
             <h2 style="margin:1.5rem 0 .25rem;font-size:1.05rem">JS/TS Stack Composition <span class="muted" style="font-weight:400;font-size:.8rem">(seed-phase metadata; applies to the JS/TS stack only)</span></h2>
@@ -429,7 +445,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf70"></script>
+<script src="/static/compare.js?v=perf72"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
