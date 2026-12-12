@@ -1890,6 +1890,250 @@ function buildHeatmapTable(containerId, rows, cols, cellFn, rowLabel, colLabel) 
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+// SHARED HELPERS — percentile + date utilities (used by ported analysis visuals)
+// ══════════════════════════════════════════════════════════════════════════════
+function _percentilesOf(values, points) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const n = sorted.length;
+  if (!n) return points.map(() => null);
+  return points.map(p => {
+    const idx = (p / 100) * (n - 1);
+    const lo = Math.floor(idx), hi = Math.ceil(idx);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+  });
+}
+function _msFromIso(s) {
+  if (!s) return null;
+  const t = new Date(s).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+function _fmtDateShort(ms) {
+  if (ms == null || Number.isNaN(ms)) return "—";
+  return new Date(ms).toISOString().slice(0, 10);
+}
+function _quarterKey(iso) {
+  if (!iso || iso.length < 7) return null;
+  const y = iso.slice(0, 4);
+  const m = parseInt(iso.slice(5, 7), 10);
+  if (!/^\d{4}$/.test(y) || !m || m < 1 || m > 12) return null;
+  return `${y}-Q${Math.ceil(m / 3)}`;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// PORTED FROM ANALYSIS PAGE — three new cross-stack visuals
+// ══════════════════════════════════════════════════════════════════════════════
+
+// #1 Agent debuts — Agents tab. Floating bar per agent per stack: P0 → P50.
+function renderAgentDebutsChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-agent-debuts";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+  const topN = Math.min(filters.topAgents || 8, 10);
+
+  const totals = {};
+  all.forEach(r => {
+    if (r._lbl !== "agentic") return;
+    r._agents.forEach(a => { if (a !== "Generic") totals[a] = (totals[a] || 0) + 1; });
+  });
+  const agents = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, topN).map(([a]) => a);
+  if (!agents.length) { destroyChart(id); return; }
+
+  const meta = {};  // meta[stack][i] = {p0,p10,p50,n} | null
+  stackLabels.forEach(lbl => {
+    meta[lbl] = agents.map(agent => {
+      const times = all
+        .filter(r => (r._stack || r.stack) === lbl && r._lbl === "agentic" && r._agents.includes(agent) && r._first_signal_at)
+        .map(r => _msFromIso(r._first_signal_at))
+        .filter(v => v != null);
+      if (!times.length) return null;
+      const [p0, p10, p50] = _percentilesOf(times, [0, 10, 50]);
+      return { p0, p10, p50, n: times.length };
+    });
+  });
+
+  const datasets = stackLabels.map(lbl => ({
+    label: lbl,
+    data: meta[lbl].map(m => m ? [m.p0, m.p50] : null),
+    backgroundColor: stackColorForLabel(lbl) + "cc",
+    borderColor: stackColorForLabel(lbl),
+    borderWidth: 1,
+    borderRadius: 3,
+    _meta: meta[lbl],
+  }));
+
+  // Clamp X range to the actual data span so the real range isn't compressed
+  // against the Unix-epoch default baseline.
+  const allTimes = [];
+  stackLabels.forEach(lbl => meta[lbl].forEach(m => { if (m) { allTimes.push(m.p0, m.p50); } }));
+  let xmin, xmax;
+  if (allTimes.length) {
+    xmin = Math.min(...allTimes);
+    xmax = Math.max(...allTimes);
+    const pad = Math.max((xmax - xmin) * 0.05, 1000 * 60 * 60 * 24 * 30);  // 5% or 30 days
+    xmin -= pad; xmax += pad;
+  }
+
+  mkChart(id, "bar", { labels: agents, datasets }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: {
+        label: ctx => {
+          const m = ctx.dataset._meta[ctx.dataIndex];
+          if (!m) return `${ctx.dataset.label}: no data`;
+          return [
+            `${ctx.dataset.label} (n=${m.n.toLocaleString()} repos)`,
+            `P0 (earliest):  ${_fmtDateShort(m.p0)}`,
+            `P10:            ${_fmtDateShort(m.p10)}`,
+            `Median (P50):   ${_fmtDateShort(m.p50)}`,
+          ];
+        }
+      } },
+    },
+    scales: {
+      x: {
+        type: "linear",
+        min: xmin,
+        max: xmax,
+        beginAtZero: false,
+        ticks: { color: th.text, callback: v => _fmtDateShort(v).slice(0, 7) },
+        grid: { color: th.grid },
+        title: { display: true, text: "First-signal date (bar spans earliest → median)", color: th.text },
+      },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+// #3 Intensity distribution — Depth tab. Boxplot per stack over commit_ratio.
+function renderIntensityDistributionChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-intensity-distribution";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+
+  const stats = stackLabels.map(lbl => {
+    const vals = all
+      .filter(r => (r._stack || r.stack) === lbl && r._lbl === "agentic")
+      .map(r => parseFloat(r.commit_ratio))
+      .filter(v => Number.isFinite(v));
+    if (!vals.length) return { lbl, n: 0, p10: 0, p25: 0, p50: 0, p75: 0, p90: 0 };
+    const [p10, p25, p50, p75, p90] = _percentilesOf(vals, [10, 25, 50, 75, 90]);
+    return { lbl, n: vals.length, p10, p25, p50, p75, p90 };
+  });
+
+  const colors = stackLabels.map(lbl => stackColorForLabel(lbl));
+
+  mkChart(id, "bar", {
+    labels: stackLabels,
+    datasets: [
+      {
+        label: "P10–P90 (whiskers)",
+        data: stats.map(s => [s.p10, s.p90]),
+        grouped: false,
+        backgroundColor: colors.map(c => c + "40"),
+        borderColor: colors,
+        borderWidth: 1,
+        barPercentage: 0.25,
+        categoryPercentage: 0.9,
+      },
+      {
+        label: "P25–P75 (IQR box)",
+        data: stats.map(s => [s.p25, s.p75]),
+        grouped: false,
+        backgroundColor: colors.map(c => c + "cc"),
+        borderColor: colors,
+        borderWidth: 1,
+        barPercentage: 0.6,
+        categoryPercentage: 0.9,
+      },
+    ],
+  }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: {
+        label: ctx => {
+          const s = stats[ctx.dataIndex];
+          return [
+            `${s.lbl} (n=${s.n.toLocaleString()} agentic repos)`,
+            `P10: ${s.p10.toFixed(2)}   P25: ${s.p25.toFixed(2)}`,
+            `Median (P50): ${s.p50.toFixed(2)}`,
+            `P75: ${s.p75.toFixed(2)}   P90: ${s.p90.toFixed(2)}`,
+          ];
+        }
+      } },
+    },
+    scales: {
+      x: { min: 0, max: 1, ticks: { color: th.text, callback: v => (+v).toFixed(2) }, grid: { color: th.grid }, title: { display: true, text: "commit_ratio (AI-authored commits ÷ all commits)", color: th.text } },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+// #4 Creation cohorts — Time Series tab. Grouped bar: adoption % per creation quarter per stack.
+function renderCreationCohortsChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-creation-cohorts";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+
+  const MIN_N = 20;
+  const quarterSet = new Set();
+  const byStack = {};
+  stackLabels.forEach(lbl => { byStack[lbl] = {}; });
+  all.forEach(r => {
+    const q = _quarterKey(r._repo_created_at);
+    if (!q) return;
+    const lbl = r._stack || r.stack;
+    if (!byStack[lbl]) return;
+    byStack[lbl][q] = byStack[lbl][q] || { total: 0, adopted: 0 };
+    byStack[lbl][q].total += 1;
+    if (r._lbl === "agentic") byStack[lbl][q].adopted += 1;
+    quarterSet.add(q);
+  });
+  const quarters = [...quarterSet].sort();
+  if (!quarters.length) { destroyChart(id); return; }
+
+  const datasets = stackLabels.map(lbl => {
+    const data = quarters.map(q => {
+      const b = byStack[lbl][q];
+      if (!b || b.total < MIN_N) return null;
+      return b.adopted / b.total * 100;
+    });
+    const nArr = quarters.map(q => (byStack[lbl][q] || { total: 0 }).total);
+    return {
+      label: lbl,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl),
+      borderWidth: 1,
+      borderRadius: 3,
+      data,
+      _n: nArr,
+    };
+  });
+
+  mkChart(id, "bar", { labels: quarters, datasets }, commonOpts({
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: {
+        label: ctx => {
+          const v = ctx.parsed.y;
+          const n = ctx.dataset._n[ctx.dataIndex];
+          return `${ctx.dataset.label}: ${v == null ? "n/a (n<" + MIN_N + ")" : v.toFixed(1) + "%"} (n=${n.toLocaleString()})`;
+        }
+      } },
+    },
+    scales: {
+      x: { ticks: { color: th.text, maxRotation: 55, minRotation: 55 }, grid: { color: th.grid }, title: { display: true, text: "Repo creation quarter", color: th.text } },
+      y: { min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Adoption rate", color: th.text } },
+    },
+  }));
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 // TAB 1: OVERVIEW
 // ══════════════════════════════════════════════════════════════════════════════
 function renderOverview() {
@@ -2365,6 +2609,8 @@ async function renderAgents() {
   renderPaidVsFreeChart(all, stackLabels);
   await yieldToBrowser();
   renderAgentFamiliesTreemap(all);
+  await yieldToBrowser();
+  renderAgentDebutsChart(all, stackLabels);
   setProgress(10, TOTAL);
 }
 
@@ -3952,6 +4198,8 @@ async function renderTimeSeries() {
   renderTopCountriesTimelineChart(all);
   setProgress(13, TOTAL); await yieldToBrowser();
   renderTopCountriesMonthlyChart(all);
+  await yieldToBrowser();
+  renderCreationCohortsChart(all, stackLabels);
   setProgress(14, TOTAL);
 }
 
@@ -4720,6 +4968,8 @@ async function renderDepth() {
 
   // JS/TS-only composition section (seed-phase lockfile / language / stratum).
   renderJstsComposition(all);
+  await yieldToBrowser();
+  renderIntensityDistributionChart(all, stackLabels);
   setProgress(8, TOTAL);
 }
 
