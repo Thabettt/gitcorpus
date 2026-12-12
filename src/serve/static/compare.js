@@ -5,6 +5,14 @@
 (function () {
 "use strict";
 
+// Chart.js globals — animation off (saves 300ms per chart) but DPR stays at the
+// device default so retina charts keep their native sharpness.
+if (typeof Chart !== "undefined" && Chart.defaults) {
+  Chart.defaults.animation = false;
+  Chart.defaults.responsive = true;
+  Chart.defaults.maintainAspectRatio = false;
+}
+
 // ── Constants ──────────────────────────────────────────────────────────────────
 // Cross-stack scan-window floor. The earliest detect-run date across all stacks
 // was 2026-11-15 (Python / Java / Rust); JS-TS ran ~2026-11-16; Go was rerun
@@ -320,9 +328,14 @@ async function idbGet() {
     return value;
   } catch (e) { console.warn("idb get failed", e); return null; }
 }
+const _HAS_STACKS_KEY = "gc_compare_has_stacks";
 function persistStacks() {
   const payload = stacks.map(s => ({ filename: s.filename, label: s.label, rows: s.rows }));
   idbPut(payload);
+  try {
+    if (payload.length) localStorage.setItem(_HAS_STACKS_KEY, "1");
+    else localStorage.removeItem(_HAS_STACKS_KEY);
+  } catch (_) {}
 }
 async function hydrateStacks() {
   const payload = await idbGet();
@@ -630,7 +643,22 @@ function enrichRow(row) {
 }
 
 // ── Filtered rows ──────────────────────────────────────────────────────────────
+// Per-render memoization: cleared at the top of every renderActiveTab. Within a
+// single render pass, chart functions call getFilteredRows() many times (20+);
+// recomputing full row-filtering each time is the biggest render-cost hotspot.
+let _filteredRowsCache = new Map();
+function invalidateFilteredRowsCache() { _filteredRowsCache.clear(); }
+
+// Yield to the browser between heavy sync blocks so the main thread stays
+// interactive. Without this, tabs with 10+ charts block long enough to trigger
+// Chrome's "page unresponsive" dialog.
+let _exportFastMode = false;  // When true, mkChart skips non-highlight charts & yields are no-ops.
+function yieldToBrowser() { return _exportFastMode ? Promise.resolve() : new Promise(r => setTimeout(r, 0)); }
+
 function getFilteredRows(onlyStacks) {
+  const cacheKey = onlyStacks ? ("S:" + onlyStacks.slice().sort().join("\u0001")) : "ALL";
+  const cached = _filteredRowsCache.get(cacheKey);
+  if (cached) return cached;
   const rows = [];
   // The "Adoption depth" sidebar filter redefines which repos count as adopted
   // for this render pass (so rate-of-adoption charts show the rate of the picked
@@ -719,6 +747,7 @@ function getFilteredRows(onlyStacks) {
       rows.push(er);
     }
   }
+  _filteredRowsCache.set(cacheKey, rows);
   return rows;
 }
 
@@ -743,6 +772,11 @@ function destroyPrefix(prefix) {
   Object.keys(charts).filter(k => k.startsWith(prefix)).forEach(k => { charts[k].destroy(); delete charts[k]; });
 }
 function mkChart(id, type, data, options, plugins) {
+  // Fast-mode short-circuit: during PDF export we only need the 12 highlight
+  // charts. Skipping all other mkChart calls cuts ~30 charts × ~50-150ms each.
+  if (_exportFastMode && typeof EXPORT_HIGHLIGHT_IDS !== "undefined" && !EXPORT_HIGHLIGHT_IDS.has(id)) {
+    return null;
+  }
   const el = document.getElementById(id);
   if (!el) return null;
   // Clear any prior empty-state note and restore visibility.
@@ -830,20 +864,37 @@ function _wrapTextCanvas(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
   return y + lineHeight;
 }
 
+// Resolve a human-readable chart title for a canvas. For slot-based grids
+// (buildCompareSlots), the nearest card's h4 is the literal label "Stack" — we
+// skip that and combine the outer section title with the selected stack value.
+function resolveCanvasTitle(canvas, name) {
+  const slot = canvas.closest(".compare-slot");
+  if (slot) {
+    const outerCard = slot.parentElement?.closest(".compare-chart-card");
+    const outerHeading = outerCard?.querySelector("h3, h4");
+    const sel = slot.querySelector(".compare-slot-select");
+    const section = outerHeading ? outerHeading.textContent.trim() : "";
+    const label = sel ? sel.value : (slot.querySelector(".compare-slot-header h4")?.textContent.trim() || "");
+    const combined = section && label ? `${section} — ${label}` : (section || label || name || canvas.id);
+    return combined.replace(/\s+/g, " ");
+  }
+  const card = canvas.closest(".compare-chart-card");
+  const wrap = canvas.closest(".compare-chart-wrap");
+  let heading = null;
+  if (wrap) {
+    let prev = wrap.previousElementSibling;
+    while (prev && !/^H[1-6]$/.test(prev.tagName)) prev = prev.previousElementSibling;
+    if (prev && card && card.contains(prev)) heading = prev;
+  }
+  if (!heading && card) heading = card.querySelector("h3, h4");
+  return (heading ? heading.textContent : (name || canvas.id)).trim().replace(/\s+/g, " ");
+}
+
 function downloadCanvasPNG(canvas, name) {
   if (!canvas) return;
   try {
-    // Lookup chart title + description
     const card = canvas.closest(".compare-chart-card");
-    const wrap = canvas.closest(".compare-chart-wrap");
-    let heading = null;
-    if (wrap) {
-      let prev = wrap.previousElementSibling;
-      while (prev && !/^H[1-6]$/.test(prev.tagName)) prev = prev.previousElementSibling;
-      if (prev && card && card.contains(prev)) heading = prev;
-    }
-    if (!heading && card) heading = card.querySelector("h3, h4");
-    const title = (heading ? heading.textContent : (name || canvas.id)).trim().replace(/\s+/g, " ");
+    const title = resolveCanvasTitle(canvas, name);
     const info = (typeof infoEntryFor === "function" ? infoEntryFor(canvas.id) : null) || {};
     const subtitle = info.what || "";
     const stackList = (typeof stacks !== "undefined" && stacks.length)
@@ -958,10 +1009,10 @@ function attachDownloadButtons() {
     btn.title = "Download PNG";
     btn.setAttribute("aria-label", "Download PNG");
     btn.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0l-3.5-3.5M10 13l3.5-3.5M4 15.5v1A1.5 1.5 0 0 0 5.5 18h9a1.5 1.5 0 0 0 1.5-1.5v-1"/></svg>';
-    const titleHint = heading.textContent.trim();
     btn.addEventListener("click", ev => {
       ev.preventDefault(); ev.stopPropagation();
-      downloadCanvasPNG(canvas, titleHint);
+      // Resolve title at click time so slot stack-switches reflect in filename.
+      downloadCanvasPNG(canvas, resolveCanvasTitle(canvas));
     });
     heading.appendChild(btn);
     canvas.dataset.downloadWired = "1";
@@ -1662,7 +1713,7 @@ function commonOpts(overrides) {
   return Object.assign({
     responsive: true,
     maintainAspectRatio: false,
-    animation: { duration: 300 },
+    animation: false,
     plugins: {
       legend: { labels: { color: th.text, font: { size: 11 } } },
       tooltip: { mode: "index", intersect: false },
@@ -1711,6 +1762,7 @@ Chart.register(errorBarPlugin);
 const slotState = {};  // keyed by containerId → { a: label, b: label }
 
 function buildCompareSlots(containerId, stackLabels, buildFn, opts) {
+  if (_exportFastMode) return;
   opts = opts || {};
   const useHtml = opts.html === true;
   const tall = opts.tall === true;
@@ -1819,6 +1871,7 @@ function colorCell(val, max) {
   return `background:rgb(${r},${g},${b});color:${v > 0.5 ? "#fff" : "#111"}`;
 }
 function buildHeatmapTable(containerId, rows, cols, cellFn, rowLabel, colLabel) {
+  if (_exportFastMode) return;
   const wrap = document.getElementById(containerId);
   if (!wrap) return;
   let html = `<div class="compare-heatmap-scroll"><table class="compare-heatmap-table"><thead><tr><th>${rowLabel || ""}</th>`;
@@ -1910,6 +1963,7 @@ function renderOverview() {
 }
 
 function renderAgentsMdExclusionChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const canvas = document.getElementById("chart-agents-md-exclusion");
   const tableHost = document.getElementById("chart-agents-md-exclusion-table");
@@ -1996,6 +2050,7 @@ function renderAgentsMdExclusionChart(all, stackLabels) {
 
 // ── Overview extras ───────────────────────────────────────────────────────────
 function renderKpiGrid(all) {
+  if (_exportFastMode) return;
   const host = document.getElementById("compare-kpi-grid");
   const noteHost = document.getElementById("compare-kpi-note");
   if (!host) return;
@@ -2065,6 +2120,7 @@ function renderAdoptionDepthChart(all, stackLabels) {
 // near 100% on every channel. The has_*_evidence columns are consistent.
 const CHANNEL_ORDER = ["file","commit_trailer","pr_metadata","author","branch"];
 function renderChannelBreadthChart(all) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const id = "chart-channel-breadth";
   if (!all.length) { destroyChart(id); return; }
@@ -2112,15 +2168,20 @@ function renderChannelBreadthChart(all) {
 // ══════════════════════════════════════════════════════════════════════════════
 // TAB 2: AGENTS
 // ══════════════════════════════════════════════════════════════════════════════
-function renderAgents() {
+async function renderAgents() {
   const all = getFilteredRows();
   const stackLabels = [...new Set(all.map(r => r._stack || r.stack))];
   const th = getTheme();
   const topN = filters.topAgents;
+  const setProgress = () => {};  // No-op: loader shows animated dots only.
+  const TOTAL = 10;
 
   renderAgentLifecycleChart(all, stackLabels);
+  setProgress(1, TOTAL); await yieldToBrowser();
   renderAgentConcentrationChart(all);
+  setProgress(2, TOTAL); await yieldToBrowser();
   renderPrimaryAgentChart(all, stackLabels);
+  setProgress(3, TOTAL); await yieldToBrowser();
 
   // Top agents — single grouped chart across stacks
   (() => {
@@ -2181,9 +2242,12 @@ function renderAgents() {
     }));
     markNormalizable(id, { denominator: true });
   })();
+  setProgress(4, TOTAL); await yieldToBrowser();
 
   renderToolLoyaltyChart(all, stackLabels);
+  setProgress(5, TOTAL); await yieldToBrowser();
   renderAgentDiversityChart(all, stackLabels);
+  setProgress(6, TOTAL); await yieldToBrowser();
 
   // Commit density buckets
   const agentic = all.filter(r => r._lbl === "agentic" && r._density != null);
@@ -2206,6 +2270,7 @@ function renderAgents() {
     const el = document.getElementById("chart-commit-depth");
     if (el && el.parentNode) { const p = document.createElement("p"); p.className = "muted"; p.textContent = "No commit_ratio data in uploaded CSVs."; el.parentNode.replaceChild(p, el); }
   }
+  setProgress(7, TOTAL); await yieldToBrowser();
 
   // Density histogram per stack
   buildCompareSlots("compare-commit-density-hist-stacks", stackLabels, (id, lbl) => {
@@ -2221,6 +2286,7 @@ function renderAgents() {
     }, commonOpts({ plugins: { legend: { display: false } },
       scales: { x: { ticks: { color: th.text, maxTicksLimit: 10 }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { color: th.grid } } } }));
   });
+  setProgress(8, TOTAL); await yieldToBrowser();
 
   // Density by agent — single grouped chart across stacks
   (() => {
@@ -2292,13 +2358,19 @@ function renderAgents() {
     }));
   })();
 
+  setProgress(9, TOTAL); await yieldToBrowser();
+
   renderAdoptionPerAgent(all, stackLabels);
+  await yieldToBrowser();
   renderPaidVsFreeChart(all, stackLabels);
+  await yieldToBrowser();
   renderAgentFamiliesTreemap(all);
+  setProgress(10, TOTAL);
 }
 
 // ── Agent families treemap ────────────────────────────────────────────────────
 function renderAgentFamiliesTreemap(all) {
+  if (_exportFastMode) return;
   const canvas = document.getElementById("chart-agent-families-treemap");
   if (!canvas) return;
   const th = getTheme();
@@ -2546,6 +2618,7 @@ function renderPricingLegend() {
 
 // ── Agent-tab extras ──────────────────────────────────────────────────────────
 function renderAgentLifecycleChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const topN = filters.topAgents || 8;
   buildCompareSlots("compare-agent-lifecycle-stacks", stackLabels, (id, lbl) => {
@@ -2594,6 +2667,7 @@ function renderAgentLifecycleChart(all, stackLabels) {
 }
 
 function renderAgentConcentrationChart(all) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const id = "chart-agent-concentration";
   const rows = all.filter(r => r._agent_count_named != null);
@@ -2638,6 +2712,7 @@ function renderAgentConcentrationChart(all) {
 }
 
 function renderToolLoyaltyChart(all, stackLabels) {
+  if (_exportFastMode) return;
   // Per-stack doughnut: % of agentic repos sticking with ONE agent family
   // vs those using 2, 3, or 4+ families.
   const th = getTheme();
@@ -2740,6 +2815,7 @@ function renderAgentDiversityChart(all, stackLabels) {
 }
 
 function renderPrimaryAgentChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const id = "chart-primary-agent-combined";
   if (!document.getElementById(id)) return;
@@ -2820,6 +2896,7 @@ const GEO_CONF_LABELS = {
 };
 
 function renderCountryResolutionChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const id = "chart-country-resolution-combined";
   if (!document.getElementById(id)) return;
@@ -2892,6 +2969,7 @@ function _ensureCountryStackSelect(selectId, statsId, stackLabels, onChange) {
 }
 
 function renderCountryTransparencyChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const canvasId = "chart-country-transparency";
   const select = _ensureCountryStackSelect(
@@ -2985,6 +3063,7 @@ function renderCountryTransparencyChart(all, stackLabels) {
 }
 
 function renderCountryTop5StrongChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const canvasId = "chart-country-top5-strong";
   const select = _ensureCountryStackSelect(
@@ -3096,6 +3175,7 @@ async function loadWorldTopo() {
 }
 
 function renderWorldMap(all, stackLabels) {
+  if (_exportFastMode) return;
   const canvas = document.getElementById("chart-world-map");
   const select = document.getElementById("worldmap-stack");
   const minInput = document.getElementById("worldmap-min");
@@ -3208,21 +3288,27 @@ function renderWorldMap(all, stackLabels) {
   });
 }
 
-function renderGeography() {
+async function renderGeography() {
   const all = getFilteredRows();
   const stackLabels = [...new Set(all.map(r => r._stack || r.stack))];
   const th = getTheme();
   const geo = all.filter(r => r._country);
+  const setProgress = () => {};  // No-op: loader shows animated dots only.
+  const TOTAL = 12;
 
   // World map — choropleth, one stack at a time
   renderWorldMap(all, stackLabels);
+  setProgress(1, TOTAL); await yieldToBrowser();
 
   // Country resolution (data-quality panel) — how many owner locations parsed, at what confidence
   renderCountryResolutionChart(all, stackLabels);
+  setProgress(2, TOTAL); await yieldToBrowser();
 
   // Country location transparency — per country, share of owners resolved via strong evidence
   renderCountryTransparencyChart(all, stackLabels);
+  setProgress(3, TOTAL); await yieldToBrowser();
   renderCountryTop5StrongChart(all, stackLabels);
+  setProgress(4, TOTAL); await yieldToBrowser();
 
   // World regions — horizontal grouped bars, ranked by combined adoption rate
   const candidateRegions = REGION_ORDER.filter(r => geo.some(row => row._region === r));
@@ -3264,6 +3350,7 @@ function renderGeography() {
         },
       }));
   }
+  setProgress(5, TOTAL); await yieldToBrowser();
 
   // Top/bottom countries per stack
   buildCompareSlots("compare-countries-stacks", stackLabels, (id, lbl) => {
@@ -3288,6 +3375,7 @@ function renderGeography() {
       plugins: { legend: { display: false } },
       scales: { x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } }));
   });
+  setProgress(6, TOTAL); await yieldToBrowser();
 
   // Income group — bar suppressed when bucket sample < MIN_INCOME_SAMPLE
   const incomeDatasets = stackLabels.map(lbl => {
@@ -3324,6 +3412,7 @@ function renderGeography() {
         scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } } },
       }));
   }
+  setProgress(7, TOTAL); await yieldToBrowser();
 
   // Pricing by income per stack — with sample-size floor
   buildCompareSlots("compare-pricing-income-stacks", stackLabels, (id, lbl) => {
@@ -3374,6 +3463,7 @@ function renderGeography() {
       },
     }));
   });
+  setProgress(8, TOTAL); await yieldToBrowser();
 
   // MENA countries — per stack. Country set is the INTERSECTION across all
   // stacks so every slot shows the same count (apples-to-apples comparison).
@@ -3431,14 +3521,17 @@ function renderGeography() {
       },
     }));
   }, { tall: true });
+  setProgress(9, TOTAL); await yieldToBrowser();
 
   // Country × Month cohort — per stack, rendered as sparkline small-multiples
   buildCompareSlots("compare-country-heatmap", stackLabels, (id, lbl) => {
     renderCountryMonthSparks(id, geo, lbl);
   }, { html: true, tall: true });
+  setProgress(10, TOTAL); await yieldToBrowser();
 
   // Country Adoption Rate Trend — per-country compare slots (pick stack + country)
   renderCountryTrendSlots(geo, stackLabels);
+  setProgress(11, TOTAL); await yieldToBrowser();
 
   // Cumulative (combined across all stacks — one chart)
   const geoWithDate = geo.filter(r => r._month);
@@ -3466,12 +3559,15 @@ function renderGeography() {
     mkChart("chart-country-cumulative", "line", { labels: months, datasets: cumDatasets },
       commonOpts({ scales: { x: { ticks: { color: th.text, maxTicksLimit: 12 }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { color: th.grid } } } }));
   }
+  await yieldToBrowser();
 
   // Country × primary agent matrix — per stack
   renderCountryAgentMatrix(geo, stackLabels);
+  setProgress(12, TOTAL);
 }
 
 function renderCountryTrendSlots(geo, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   // Build "Stack · Country" combo labels, limited to top N by repo count per stack.
   const perStackTop = {};
@@ -3542,6 +3638,7 @@ function renderCountryTrendSlots(geo, stackLabels) {
 }
 
 function renderCountryMonthSparks(slotId, geo, lbl) {
+  if (_exportFastMode) return;
   const host = document.getElementById(slotId);
   if (!host) return;
   const th = getTheme();
@@ -3630,6 +3727,7 @@ function renderCountryMonthSparks(slotId, geo, lbl) {
 }
 
 function renderCountryAgentMatrix(geo, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   buildCompareSlots("compare-country-agent-matrix", stackLabels, (id, lbl) => {
     const rows = geo.filter(r => (r._stack || r.stack) === lbl && r._primary_agent);
@@ -3701,12 +3799,14 @@ function renderCountryAgentMatrix(geo, stackLabels) {
 // ══════════════════════════════════════════════════════════════════════════════
 // TAB 4: TIME SERIES
 // ══════════════════════════════════════════════════════════════════════════════
-function renderTimeSeries() {
+async function renderTimeSeries() {
   const all = getFilteredRows();
   const stackLabels = [...new Set(all.map(r => r._stack || r.stack))];
   const th = getTheme();
   const dated = all.filter(r => r._month);
   if (!dated.length) return;
+  const setProgress = () => {};  // No-op: loader shows animated dots only.
+  const TOTAL = 14;
 
   // Adoption rate by month (line)
   const months = [...new Set(dated.map(r => r._month))].sort();
@@ -3725,6 +3825,7 @@ function renderTimeSeries() {
   });
   mkChart("chart-time-series", "line", { labels: months, datasets: tsDatasets },
     commonOpts({ scales: { x: { ticks: { color: th.text, maxTicksLimit: 12 }, grid: { color: th.grid } }, y: { ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } } } }));
+  setProgress(1, TOTAL); await yieldToBrowser();
 
   // Stacked area per stack (true filled area chart)
   buildCompareSlots("compare-stacked-area-stacks", stackLabels, (id, lbl) => {
@@ -3768,6 +3869,7 @@ function renderTimeSeries() {
     }));
     markNormalizable(id);
   }, { tall: true });
+  setProgress(2, TOTAL); await yieldToBrowser();
 
   // First signal recency per stack (replaces created-at based timing, which is identical to first_signal_at in this dataset)
   const recencyRows = all.filter(r => r._lbl === "agentic" && r._first_signal_days_ago != null);
@@ -3787,6 +3889,7 @@ function renderTimeSeries() {
   } else {
     destroyChart("chart-adoption-timing");
   }
+  setProgress(3, TOTAL); await yieldToBrowser();
 
   // Days-since-first-signal density per stack (clipped to 365d)
   buildCompareSlots("compare-days-hist-stacks", stackLabels, (id, lbl) => {
@@ -3828,21 +3931,33 @@ function renderTimeSeries() {
     }));
     markNormalizable(id);
   });
+  setProgress(4, TOTAL); await yieldToBrowser();
 
   renderAgentEmergenceChart(all);
+  setProgress(5, TOTAL); await yieldToBrowser();
   renderRecencyDepthChart(all, stackLabels);
+  setProgress(6, TOTAL); await yieldToBrowser();
   renderMonthlyNewAdoptersChart(all, stackLabels);
+  setProgress(7, TOTAL); await yieldToBrowser();
   renderCumulativeAdoptersChart(all, stackLabels);
+  setProgress(8, TOTAL); await yieldToBrowser();
   renderAdoptionMomentumChart(all, stackLabels);
+  setProgress(9, TOTAL); await yieldToBrowser();
   renderAgeDelayHistogram(all, stackLabels);
+  setProgress(10, TOTAL); await yieldToBrowser();
   renderRetrofitVsGreenfieldChart(all, stackLabels);
+  setProgress(11, TOTAL); await yieldToBrowser();
   renderAuthoredDepthChart(all, stackLabels);
+  setProgress(12, TOTAL); await yieldToBrowser();
   renderTopCountriesTimelineChart(all);
+  setProgress(13, TOTAL); await yieldToBrowser();
   renderTopCountriesMonthlyChart(all);
+  setProgress(14, TOTAL);
 }
 
 // ── Top countries over time ────────────────────────────────────────────────────
 function renderTopCountriesTimelineChart(all) {
+  if (_exportFastMode) return;
   const id = "chart-top-countries-timeline";
   const th = getTheme();
   // H3: committing cohort only — timelines need a reliable adoption date.
@@ -3889,6 +4004,7 @@ function renderTopCountriesTimelineChart(all) {
 }
 
 function renderTopCountriesMonthlyChart(all) {
+  if (_exportFastMode) return;
   const id = "chart-top-countries-monthly";
   const th = getTheme();
   const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && r._country && inScanWindow(r));
@@ -3931,6 +4047,7 @@ function renderTopCountriesMonthlyChart(all) {
 
 // ── Time-series extras ─────────────────────────────────────────────────────────
 function renderMonthlyNewAdoptersChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const id = "chart-monthly-new-adopters";
   const th = getTheme();
   const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && inScanWindow(r));
@@ -3966,6 +4083,7 @@ function renderMonthlyNewAdoptersChart(all, stackLabels) {
 }
 
 function renderCumulativeAdoptersChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const id = "chart-cumulative-adopters";
   const th = getTheme();
   const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && inScanWindow(r));
@@ -4041,6 +4159,7 @@ function ageDelayBinIndex(days) {
 }
 
 function renderAgeDelayHistogram(all, stackLabels) {
+  if (_exportFastMode) return;
   const canvas = document.getElementById("chart-age-delay-hist");
   if (!canvas) return;
   const th = getTheme();
@@ -4147,6 +4266,7 @@ function renderAdoptionMomentumChart(all, stackLabels) {
 }
 
 function renderAuthoredDepthChart(all, stackLabels) {
+  if (_exportFastMode) return;
   // Distribution of AI-authored commit depth per stack. Uses commit_ratio tiers.
   // Shows how many repos are "flirting" vs "saturated".
   const th = getTheme();
@@ -4172,6 +4292,7 @@ function renderAuthoredDepthChart(all, stackLabels) {
 }
 
 function renderAgentEmergenceChart(all) {
+  if (_exportFastMode) return;
   const id = "chart-agent-emergence";
   const th = getTheme();
   const rows = all.filter(r => r._commit_adoption === "agentic" && r._month && r._primary_agent && inScanWindow(r));
@@ -4215,6 +4336,7 @@ function renderAgentEmergenceChart(all) {
 }
 
 function renderRecencyDepthChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const DEPTHS = ADOPTION_DEPTH_ORDER.filter(l => l !== "none");
   buildCompareSlots("compare-recency-depth-stacks", stackLabels, (id, lbl) => {
@@ -4334,6 +4456,7 @@ function renderSize() {
 
 // ── Helpers: tertile adoption chart + empty-state ──────────────────────────────
 function renderTertileAdoptionChart(canvasId, rowsWithSize, stackLabels, label) {
+  if (_exportFastMode && !EXPORT_HIGHLIGHT_IDS.has(canvasId)) return;
   const th = getTheme();
   if (!rowsWithSize.length) {
     showEmptyCanvas(canvasId, `No ${label} data in uploaded CSVs.`);
@@ -4379,13 +4502,17 @@ function showEmptyCanvas(canvasId, msg) {
 // ══════════════════════════════════════════════════════════════════════════════
 // TAB 6: DEPTH & ECOSYSTEMS
 // ══════════════════════════════════════════════════════════════════════════════
-function renderDepth() {
+async function renderDepth() {
   const all = getFilteredRows();
   const stackLabels = [...new Set(all.map(r => r._stack || r.stack))];
   const th = getTheme();
+  const setProgress = () => {};  // No-op: loader shows animated dots only.
+  const TOTAL = 8;
 
   renderSemanticsCoverageChart(all, stackLabels);
+  setProgress(1, TOTAL); await yieldToBrowser();
   renderHistoryCoverageChart(all, stackLabels);
+  setProgress(2, TOTAL); await yieldToBrowser();
 
   // Framework adoption rate per stack (real data from package.json scans; JS/TS only).
   // Floor: n >= 100 repos per framework to kill small-sample noise.
@@ -4443,6 +4570,7 @@ function renderDepth() {
     const host = document.getElementById("compare-ecosystem-stacks");
     if (host) host.innerHTML = '<p class="muted">No framework data in the uploaded CSVs. Framework columns are populated for JS/TS only (from package.json scans). Upload a JS/TS integrated CSV with the <code>frameworks</code> column to see this chart.</p>';
   }
+  setProgress(3, TOTAL); await yieldToBrowser();
 
   // Framework adoption dot plot — same top-18 slice, dot area ∝ repo count.
   if (haveFrameworks) {
@@ -4523,6 +4651,7 @@ function renderDepth() {
     const host = document.getElementById("compare-framework-dotplot-stacks");
     if (host) host.innerHTML = '<p class="muted">No framework data in the uploaded CSVs. (JS/TS only, requires <code>frameworks</code> column.)</p>';
   }
+  setProgress(4, TOTAL); await yieldToBrowser();
 
   // Agent market share over time (already percent-based)
   // H3: committing cohort only — timelines need a reliable adoption date.
@@ -4559,6 +4688,7 @@ function renderDepth() {
       },
     }));
   }
+  setProgress(5, TOTAL); await yieldToBrowser();
 
   // Tool co-occurrence heatmap
   const agentic = all.filter(r => r._lbl === "agentic");
@@ -4582,12 +4712,15 @@ function renderDepth() {
       return { val, label: val.toFixed(0) + "%" };
     }, "Agent ↓ / Agent →", "");
   }
+  setProgress(6, TOTAL); await yieldToBrowser();
 
   // License adoption chart — cross-stack
   renderLicenseAdoption(all, stackLabels);
+  setProgress(7, TOTAL); await yieldToBrowser();
 
   // JS/TS-only composition section (seed-phase lockfile / language / stratum).
   renderJstsComposition(all);
+  setProgress(8, TOTAL);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -4595,6 +4728,7 @@ function renderDepth() {
 // ══════════════════════════════════════════════════════════════════════════════
 const MIN_LICENSE_SAMPLE = 30;
 function renderLicenseAdoption(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   if (!document.getElementById("chart-license-adoption")) return;
   const labels = LICENSE_BUCKET_ORDER.map(k => LICENSE_BUCKET_LABELS[k]);
@@ -4638,6 +4772,7 @@ function renderLicenseAdoption(all, stackLabels) {
 // JS/TS STACK COMPOSITION (seed-phase ecosystem / language / size stratum)
 // ══════════════════════════════════════════════════════════════════════════════
 function renderJstsComposition(all) {
+  if (_exportFastMode) return;
   const host = document.getElementById("compare-jsts-composition");
   if (!host) return;
   const stacksWithJstsCols = new Set(
@@ -4657,6 +4792,7 @@ function renderJstsComposition(all) {
 }
 
 function renderJstsBar(rows, canvasId, keyFn, order) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const map = {};
   rows.forEach(r => {
@@ -4703,6 +4839,7 @@ function renderJstsBar(rows, canvasId, keyFn, order) {
 }
 
 function renderSemanticsCoverageChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const rows = all.filter(r => r._semantics && r._semantics.length);
   if (!rows.length) { destroyChart("chart-semantics-coverage"); return; }
@@ -4726,6 +4863,7 @@ function renderSemanticsCoverageChart(all, stackLabels) {
 }
 
 function renderHistoryCoverageChart(all, stackLabels) {
+  if (_exportFastMode) return;
   const th = getTheme();
   const rows = all.filter(r => r._history_coverage != null);
   if (!rows.length) { destroyChart("chart-history-coverage"); return; }
@@ -4978,14 +5116,24 @@ function escHtml(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;"
 
 // ── Active tab tracking ────────────────────────────────────────────────────────
 let activeTab = "overview";
-function renderActiveTab() {
+// Version bumps every time the dataset or filters change. Each tab records the
+// version it was last rendered at; if the user re-visits a tab with the same
+// version, we skip the render entirely — Chart.js canvases keep their bitmaps
+// across visibility toggles, so the charts are already on screen.
+let _dataVersion = 0;
+const _tabRenderedVersion = {};  // tabId -> version at last render
+function bumpDataVersion() { _dataVersion += 1; }
+
+async function renderActiveTab() {
+  invalidateFilteredRowsCache();
   renderHideClaudeBanner();
-  if (activeTab === "overview")   renderOverview();
-  else if (activeTab === "agents")     renderAgents();
-  else if (activeTab === "geography")  renderGeography();
-  else if (activeTab === "time")       renderTimeSeries();
+  if (activeTab === "overview")        renderOverview();
+  else if (activeTab === "agents")     await renderAgents();
+  else if (activeTab === "geography")  await renderGeography();
+  else if (activeTab === "time")       await renderTimeSeries();
   else if (activeTab === "size")       renderSize();
-  else if (activeTab === "depth")      renderDepth();
+  else if (activeTab === "depth")      await renderDepth();
+  _tabRenderedVersion[activeTab] = _dataVersion;
   // Attach per-chart PNG download + normalize + info toggles (idempotent).
   requestAnimationFrame(() => { attachDownloadButtons(); attachNormalizeButtons(); attachInfoButtons(); closeInfoPop(); });
 }
@@ -5008,14 +5156,15 @@ function renderHideClaudeBanner() {
 let _renderTimer = null;
 let _pendingScheduledRender = false;
 function scheduleRender() {
+  bumpDataVersion();  // Filter mutation invalidates every tab's cache.
   if (_renderTimer) clearTimeout(_renderTimer);
   if (!_pendingScheduledRender) {
     _pendingScheduledRender = true;
     showLoader("Updating charts…");
   }
-  _renderTimer = setTimeout(() => {
+  _renderTimer = setTimeout(async () => {
     _renderTimer = null;
-    try { renderActiveTab(); }
+    try { await renderActiveTab(); }
     finally {
       _pendingScheduledRender = false;
       requestAnimationFrame(() => setTimeout(hideLoader, 0));
@@ -5024,11 +5173,24 @@ function scheduleRender() {
 }
 
 function renderAll() {
-  document.getElementById("compare-dashboard").hidden = false;
+  const dash = document.getElementById("compare-dashboard");
+  dash.hidden = false;
   document.getElementById("compare-empty").hidden = true;
-  withLoader("Rendering dashboard…", () => {
-    buildSidebar();
-    renderActiveTab();
+  const panel = document.getElementById("tab-" + activeTab);
+  if (panel) panel.style.visibility = "hidden";
+  showLoader("Rendering dashboard…", { immediate: true });
+  requestAnimationFrame(() => {
+    setTimeout(async () => {
+      try {
+        buildSidebar();
+        await renderActiveTab();
+      } finally {
+        requestAnimationFrame(() => {
+          if (panel) panel.style.visibility = "";
+          hideLoader();
+        });
+      }
+    }, 0);
   });
 }
 
@@ -5053,6 +5215,7 @@ function buildStackRow(idx) {
 }
 
 function refreshStackTable() {
+  bumpDataVersion();  // Any stack list change invalidates cached tab renders.
   const tbody = document.getElementById("compare-stacks-tbody");
   if (!tbody) return;
   tbody.innerHTML = "";
@@ -5080,7 +5243,7 @@ async function addFiles(files) {
   showLoader(label);
   try {
     for (const file of files) {
-      _loaderState.labelEl && (_loaderState.labelEl.textContent = `Parsing ${file.name}…`);
+      _setLoaderLabel(`Parsing ${file.name}`);
       const rows = await parseCSV(file);
       if (!rows.length) continue;
       const inferred = inferLabel(rows, file.name);
@@ -5093,7 +5256,16 @@ async function addFiles(files) {
     hideLoader();
   }
 }
-function removeStack(idx) { stacks.splice(idx, 1); refreshStackTable(); persistStacks(); }
+function removeStack(idx) {
+  stacks.splice(idx, 1);
+  if (stacks.length === 0) {
+    Object.keys(charts).forEach(k => { try { charts[k].destroy(); } catch (_) {} delete charts[k]; });
+    document.getElementById("compare-dashboard").hidden = true;
+    document.getElementById("compare-empty").hidden = false;
+  }
+  refreshStackTable();
+  persistStacks();
+}
 function clearAllStacks() {
   if (!stacks.length) return;
   if (!confirm("Remove all uploaded datasets?")) return;
@@ -5115,10 +5287,10 @@ function clearAllStacks() {
   s.textContent = `
     .gc-loader{
       position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-      background:color-mix(in srgb, var(--gc-bg, #f7f4ec) 72%, transparent);
-      z-index:2000;opacity:0;pointer-events:none;transition:opacity .14s ease;
+      background:var(--gc-bg, #f7f4ec);
+      z-index:2000;opacity:0;pointer-events:none;transition:opacity .15s ease;
     }
-    .gc-loader.is-visible{opacity:1;pointer-events:auto}
+    .gc-loader.is-visible{opacity:1;pointer-events:auto;transition:none}
     .gc-loader-card{
       position:relative;overflow:hidden;
       background:var(--gc-surface, #fffdf8);
@@ -5144,7 +5316,15 @@ function clearAllStacks() {
     .gc-loader-label{
       font-size:.92rem;line-height:1.3;color:var(--gc-heading, #15130d);font-weight:600;
       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;
+      display:flex;align-items:baseline;gap:0;
     }
+    .gc-loader-text{display:inline-block}
+    .gc-loader-dots{display:inline-block;width:1.2em;letter-spacing:.08em;text-align:left}
+    .gc-loader-dots span{opacity:0;animation:gc-dot 1.2s infinite}
+    .gc-loader-dots span:nth-child(1){animation-delay:0s}
+    .gc-loader-dots span:nth-child(2){animation-delay:.3s}
+    .gc-loader-dots span:nth-child(3){animation-delay:.6s}
+    @keyframes gc-dot{0%,100%{opacity:0}20%,80%{opacity:1}}
     .gc-spinner{
       flex:0 0 auto;width:30px;height:30px;border-radius:50%;
       border:2.5px solid color-mix(in srgb, var(--gc-accent, #1d3557) 18%, transparent);
@@ -5164,8 +5344,9 @@ function clearAllStacks() {
   document.head.appendChild(s);
 })();
 
-const _loaderState = { count: 0, el: null, labelEl: null, shownAt: 0, hideTimer: null };
-const _LOADER_MIN_VISIBLE_MS = 180;
+const _loaderState = { count: 0, el: null, labelEl: null, shownAt: 0, hideTimer: null, showTimer: null, visible: false };
+const _LOADER_MIN_VISIBLE_MS = 160;
+const _LOADER_SHOW_DELAY_MS = 140;  // Only show if the op is still running after this.
 
 function _ensureLoaderEl() {
   if (_loaderState.el) return _loaderState.el;
@@ -5183,11 +5364,18 @@ function _ensureLoaderEl() {
   const brand = document.createElement("div");
   brand.className = "gc-loader-brand";
   brand.innerHTML = "<b>gitcorpus.</b> working";
-  const lbl = document.createElement("div");
-  lbl.className = "gc-loader-label";
-  lbl.textContent = "Loading…";
+  const lblWrap = document.createElement("div");
+  lblWrap.className = "gc-loader-label";
+  const lbl = document.createElement("span");
+  lbl.className = "gc-loader-text";
+  lbl.textContent = "Rendering";
+  const dots = document.createElement("span");
+  dots.className = "gc-loader-dots";
+  dots.innerHTML = "<span>.</span><span>.</span><span>.</span>";
+  lblWrap.appendChild(lbl);
+  lblWrap.appendChild(dots);
   body.appendChild(brand);
-  body.appendChild(lbl);
+  body.appendChild(lblWrap);
   card.appendChild(sp);
   card.appendChild(body);
   el.appendChild(card);
@@ -5197,26 +5385,55 @@ function _ensureLoaderEl() {
   return el;
 }
 
-function showLoader(label) {
+function _setLoaderLabel(text) {
+  if (!_loaderState.labelEl) return;
+  const t = String(text == null ? "" : text).replace(/[…\.]+\s*$/, "");
+  _loaderState.labelEl.textContent = t || "Rendering";
+}
+
+function showLoader(label, opts) {
+  const immediate = !!(opts && opts.immediate);
   const el = _ensureLoaderEl();
   if (_loaderState.hideTimer) { clearTimeout(_loaderState.hideTimer); _loaderState.hideTimer = null; }
   _loaderState.count += 1;
-  if (label) _loaderState.labelEl.textContent = label;
-  if (_loaderState.count === 1) {
+  if (label) _setLoaderLabel(label);
+  if (_loaderState.visible) return;
+  if (immediate) {
+    if (_loaderState.showTimer) { clearTimeout(_loaderState.showTimer); _loaderState.showTimer = null; }
     el.classList.add("is-visible");
+    _loaderState.visible = true;
     _loaderState.shownAt = Date.now();
+    return;
   }
+  if (_loaderState.showTimer) return;
+  _loaderState.showTimer = setTimeout(() => {
+    _loaderState.showTimer = null;
+    if (_loaderState.count === 0) return;
+    el.classList.add("is-visible");
+    _loaderState.visible = true;
+    _loaderState.shownAt = Date.now();
+  }, _LOADER_SHOW_DELAY_MS);
 }
 
 function hideLoader() {
   if (_loaderState.count <= 0) return;
   _loaderState.count -= 1;
   if (_loaderState.count > 0) return;
+  // Op finished before spinner was due — cancel it, never shown.
+  if (_loaderState.showTimer) {
+    clearTimeout(_loaderState.showTimer);
+    _loaderState.showTimer = null;
+    return;
+  }
+  if (!_loaderState.visible) return;
   const elapsed = Date.now() - _loaderState.shownAt;
   const wait = Math.max(0, _LOADER_MIN_VISIBLE_MS - elapsed);
   _loaderState.hideTimer = setTimeout(() => {
     _loaderState.hideTimer = null;
-    if (_loaderState.count === 0 && _loaderState.el) _loaderState.el.classList.remove("is-visible");
+    if (_loaderState.count === 0 && _loaderState.el) {
+      _loaderState.el.classList.remove("is-visible");
+      _loaderState.visible = false;
+    }
   }, wait);
 }
 
@@ -5243,6 +5460,83 @@ async function withLoaderAsync(label, asyncFn) {
 // EXPORT
 // ══════════════════════════════════════════════════════════════════════════════
 const EXPORT_TAB_ORDER = ["overview", "agents", "geography", "time", "size", "depth"];
+const EXPORT_MAX_IMG_WIDTH = 1100;   // Tighter cap for the slim consulting layout.
+const EXPORT_IMG_QUALITY = 0.9;      // JPEG quality — visually indistinguishable from PNG for charts.
+
+// Curated 3-page consulting-style report: 12 charts total, 4 per page.
+// Each chart carries a plain-English takeaway written for an exec reader.
+const EXPORT_PAGES = [
+  {
+    eyebrow: "Chapter 01",
+    title: "The adoption landscape",
+    lede: "Where AI coding agents stand across the ecosystems compared — in aggregate, by depth of use, and over time.",
+    charts: [
+      { id: "chart-adoption-bars",     title: "Headline adoption rate, by stack",
+        takeaway: "Share of repositories with detectable AI-agent activity. Bars show the 95% confidence margin." },
+      { id: "chart-adoption-depth",    title: "Depth of use — not all adopters are equal",
+        takeaway: "Breakdown of adopters across depth tiers, from latent one-off use to pervasive, routine committing." },
+      { id: "chart-time-series",       title: "Adoption trajectory over time",
+        takeaway: "Monthly share of repositories with active AI-agent commits. Highlights inflection points per stack." },
+      { id: "chart-adoption-momentum", title: "Short-run momentum",
+        takeaway: "Rolling-window adoption relative to the trailing baseline — who is accelerating right now." },
+    ],
+  },
+  {
+    eyebrow: "Chapter 02",
+    title: "The tools powering adoption",
+    lede: "Which specific agents the ecosystems are converging on — and whether the market is consolidating or fragmenting.",
+    charts: [
+      { id: "chart-adoption-per-agent", title: "Share of adopters per agent",
+        takeaway: "Individual tool footprint inside each stack — reveals the de-facto standards for every language." },
+      { id: "chart-agent-market-share", title: "Agent market share over time",
+        takeaway: "Relative share of each tool month-by-month. Surfaces displacement, late entrants, and plateaus." },
+      { id: "chart-agent-diversity",    title: "Agent diversity per repository",
+        takeaway: "Projects running 1, 2, or 3+ tools in parallel. A dense mix signals hedging across vendors." },
+      { id: "chart-paid-vs-free",       title: "Commercial vs. open-source agents",
+        takeaway: "Share of adopters relying on paid commercial tools versus free or open-source alternatives." },
+    ],
+  },
+  {
+    eyebrow: "Chapter 03",
+    title: "Reach, geography & project profile",
+    lede: "Which regions, income levels, and project scales are driving uptake — and whether adoption is retrofit or greenfield.",
+    charts: [
+      { id: "chart-world-regions",       title: "Adoption by world region",
+        takeaway: "Regional share of adopters, controlled for overall repository volume per stack." },
+      { id: "chart-income-group",        title: "Adoption by country income group",
+        takeaway: "Adoption rate across World Bank income tiers — probes the global reach of AI coding tools." },
+      { id: "chart-size-stars",          title: "Project scale — star tiers",
+        takeaway: "Adoption rate across small, mid-sized, and flagship projects (grouped by GitHub stars)." },
+      { id: "chart-retrofit-greenfield", title: "Retrofit vs. greenfield adoption",
+        takeaway: "Projects started before the AI-agent era (retrofit) versus after (greenfield). Reveals mid-flight willingness to adopt." },
+    ],
+  },
+];
+
+const EXPORT_HIGHLIGHT_IDS = new Set(EXPORT_PAGES.flatMap(p => p.charts.map(c => c.id)));
+
+// Compress a chart canvas: downscale if wider than cap, flatten to white, emit JPEG.
+// Typical reduction vs PNG base64: 5–10× smaller, which is the difference between
+// a 50MB HTML blob (crashes on document.write) and a 5MB blob (fine).
+function compressCanvasForExport(canvas) {
+  if (!canvas || !canvas.width || !canvas.height) return null;
+  const srcW = canvas.width, srcH = canvas.height;
+  const scale = srcW > EXPORT_MAX_IMG_WIDTH ? (EXPORT_MAX_IMG_WIDTH / srcW) : 1;
+  const outW = Math.round(srcW * scale);
+  const outH = Math.round(srcH * scale);
+  try {
+    const tmp = document.createElement("canvas");
+    tmp.width = outW; tmp.height = outH;
+    const ctx = tmp.getContext("2d");
+    ctx.fillStyle = "#ffffff";  // JPEG has no alpha — flatten transparent chart bg to white.
+    ctx.fillRect(0, 0, outW, outH);
+    ctx.drawImage(canvas, 0, 0, outW, outH);
+    return tmp.toDataURL("image/jpeg", EXPORT_IMG_QUALITY);
+  } catch (_) {
+    try { return canvas.toDataURL("image/jpeg", EXPORT_IMG_QUALITY); }
+    catch (_) { return null; }
+  }
+}
 
 async function captureAllVisuals() {
   const savedTab = activeTab;
@@ -5252,61 +5546,58 @@ async function captureAllVisuals() {
   const wasActive = activeBtns.map(b => b.classList.contains("active"));
 
   const images = {};
-  const htmlBlocks = {};  // id -> { category, title, html }
+  const needed = new Set(EXPORT_HIGHLIGHT_IDS);
+  const touchedInFastMode = [];  // Tabs we partial-rendered → must be invalidated after.
 
-  for (const tab of EXPORT_TAB_ORDER) {
-    const panel = document.getElementById("tab-" + tab);
-    if (!panel) continue;
-    panels.forEach(p => { p.hidden = (p.id !== "tab-" + tab); });
-    activeTab = tab;
-    try { renderActiveTab(); } catch (_) {}
-    // Wait for Chart.js + HTML renderers to settle
-    await new Promise(r => setTimeout(r, 420));
-    try { Object.values(charts).forEach(c => { try { c.resize(); } catch (_) {} }); } catch (_) {}
-    await new Promise(r => requestAnimationFrame(() => r()));
+  try {
+    for (let ti = 0; ti < EXPORT_TAB_ORDER.length && needed.size > 0; ti++) {
+      const tab = EXPORT_TAB_ORDER[ti];
+      const panel = document.getElementById("tab-" + tab);
+      if (!panel) continue;
 
-    // Canvas captures (chart PNGs)
-    panel.querySelectorAll("canvas[id]").forEach(c => {
-      if (images[c.id]) return;
-      if (!c.width || !c.height) return;
-      try { images[c.id] = c.toDataURL("image/png"); } catch (_) {}
-    });
+      const hasNeeded = [...panel.querySelectorAll("canvas[id]")].some(c => needed.has(c.id));
+      if (!hasNeeded && _tabRenderedVersion[tab] !== _dataVersion) continue;
 
-    // HTML-based visuals (co-occurrence matrix, country heatmap slots, etc.)
-    panel.querySelectorAll(".compare-slot-html[id], #compare-cooccurrence-table").forEach(el => {
-      if (htmlBlocks[el.id]) return;
-      const content = (el.innerHTML || "").trim();
-      if (!content) return;
-      const card = el.closest(".compare-chart-card");
-      const slot = el.closest(".compare-slot");
-      let title = "";
-      // Slot title: parent card's h4 + stack select label
-      if (slot) {
-        const h4 = slot.querySelector("h4");
-        const sel = slot.querySelector(".compare-slot-select");
-        const parentCard = slot.parentElement?.closest(".compare-chart-card");
-        const parentHeading = parentCard?.querySelector("h3, h4");
-        const outer = parentHeading ? parentHeading.textContent.trim() : "";
-        const inner = sel ? sel.value : (h4 ? h4.textContent.trim() : "");
-        title = outer ? `${outer} — ${inner}` : inner;
-      } else if (card) {
-        const h = card.querySelector("h3, h4");
-        title = h ? h.textContent.trim() : el.id;
+      panels.forEach(p => { p.hidden = (p.id !== "tab-" + tab); });
+      activeTab = tab;
+
+      const alreadyRendered = _tabRenderedVersion[tab] === _dataVersion;
+      if (!alreadyRendered) {
+        // Fast mode: mkChart skips all non-highlight charts + yields become no-ops.
+        _exportFastMode = true;
+        try { await renderActiveTab(); } catch (_) {}
+        _exportFastMode = false;
+        touchedInFastMode.push(tab);
+        await new Promise(r => requestAnimationFrame(() => r()));
+      } else {
+        await new Promise(r => requestAnimationFrame(() => r()));
       }
-      htmlBlocks[el.id] = { title: title.replace(/\s+/g, " "), html: el.outerHTML, tab };
-    });
+
+      panel.querySelectorAll("canvas[id]").forEach(c => {
+        if (!needed.has(c.id)) return;
+        const url = compressCanvasForExport(c);
+        if (url) { images[c.id] = url; needed.delete(c.id); }
+      });
+    }
+  } finally {
+    _exportFastMode = false;
   }
 
-  // Restore tab state
+  // Tabs we only partially rendered must be invalidated so they re-render in full
+  // the next time the user visits them.
+  for (const tab of touchedInFastMode) _tabRenderedVersion[tab] = -1;
+
   panels.forEach((p, i) => { p.hidden = wasHidden[i]; });
   activeBtns.forEach((b, i) => {
     if (wasActive[i]) { b.classList.add("active"); b.setAttribute("aria-selected", "true"); }
     else { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); }
   });
   activeTab = savedTab;
-  try { renderActiveTab(); } catch (_) {}
+  if (_tabRenderedVersion[savedTab] !== _dataVersion) {
+    try { await renderActiveTab(); } catch (_) {}
+  }
 
-  return { images, htmlBlocks };
+  return { images, htmlBlocks: {} };
 }
 
 function escapeHtmlExport(s) {
@@ -5502,172 +5793,196 @@ function categorizeChartsForExport(images, htmlBlocks) {
   return EXPORT_CATEGORY_ORDER.filter(c => grouped[c].length).map(c => ({ category: c, items: grouped[c] }));
 }
 
-function buildExportHTML(images, htmlBlocks, forPrint) {
+function buildExportHTML(images, htmlBlocks, forPrint, autoPrint) {
   const now = new Date();
   const date = now.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
-  const time = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
   const stacksLabels = (typeof stacks !== "undefined" && stacks.length) ? stacks.map(s => s.label) : [];
   const stacksList = stacksLabels.join(" · ");
   const allRows = getFilteredRows();
   const totalRepos = allRows.length;
   const adoptedRepos = allRows.filter(r => r._adopted).length;
-  const visualCount = Object.keys(images || {}).length + Object.keys(htmlBlocks || {}).length;
+  const adoptPct = totalRepos ? ((adoptedRepos / totalRepos) * 100).toFixed(1) : "—";
 
-  const kpis = kpiCardsForExport();
-  const sections = categorizeChartsForExport(images, htmlBlocks);
+  const totalPages = EXPORT_PAGES.length;
 
-  const kpiHTML = kpis.length
-    ? `<section class="kpi-section">
-         <h2>At a glance</h2>
-         <div class="kpi-grid">
-           ${kpis.map(k => `
-             <div class="kpi">
-               <div class="kpi-label">${escapeHtmlExport(k.label)}</div>
-               <div class="kpi-value">${escapeHtmlExport(k.value)}</div>
-               <div class="kpi-sub">${escapeHtmlExport(k.sub)}</div>
-             </div>`).join("")}
-         </div>
-       </section>` : "";
+  const renderChartCell = (chart) => {
+    const img = images && images[chart.id];
+    const inner = img
+      ? `<div class="ex-chart-img"><img src="${img}" alt="${escapeHtmlExport(chart.title)}"></div>`
+      : `<div class="ex-chart-img ex-chart-missing">Chart unavailable</div>`;
+    return `
+      <article class="ex-chart">
+        <h3 class="ex-chart-title">${escapeHtmlExport(chart.title)}</h3>
+        ${inner}
+        <p class="ex-chart-takeaway">${escapeHtmlExport(chart.takeaway)}</p>
+      </article>`;
+  };
 
-  const summaryHTML = `
-    <section class="summary-section${forPrint ? " avoid-break" : ""}">
-      <h2>Summary by stack</h2>
-      <p class="section-intro">Adoption rate = share of repos where any named AI coding tool was detected. The 95% confidence range shows the margin of uncertainty.</p>
-      <table class="summary-table">
-        <thead>
-          <tr><th>Stack</th><th>Repos</th><th>Adopters</th><th>Adoption rate</th><th>95% CI</th></tr>
-        </thead>
-        <tbody>${summaryTableRowsHTML()}</tbody>
-      </table>
-    </section>`;
-
-  const extraTablesHTML = [
-    datasetsTableHTML(),
-    adoptionDepthTableHTML(),
-    topAgentsTableHTML(),
-    countryReachTableHTML(),
-  ].join("");
-
-  const chartSections = sections.map(({ category, items }, catIdx) => `
-    <section class="category-section${forPrint && catIdx > 0 ? " page-break" : ""}">
-      <h2 class="category-title">${escapeHtmlExport(category)} <span class="category-count">${items.length} ${items.length === 1 ? "visual" : "visuals"}</span></h2>
-      ${items.map(it => `
-        <article class="chart-card${forPrint ? " avoid-break" : ""}">
-          <h3>${escapeHtmlExport(it.title)}</h3>
-          ${it.info && (it.info.what || it.info.howTo || it.info.why) ? `
-            <div class="chart-desc">
-              ${it.info.what  ? `<div class="desc-row"><span class="desc-label">What it shows</span><p>${escapeHtmlExport(it.info.what)}</p></div>` : ""}
-              ${it.info.howTo ? `<div class="desc-row"><span class="desc-label">How to read it</span><p>${escapeHtmlExport(it.info.howTo)}</p></div>` : ""}
-              ${it.info.why   ? `<div class="desc-row"><span class="desc-label">Why it matters</span><p>${escapeHtmlExport(it.info.why)}</p></div>` : ""}
-            </div>` : ""}
-          ${it.kind === "img" && it.img
-            ? `<div class="chart-img-wrap"><img src="${it.img}" alt="${escapeHtmlExport(it.title)}"></div>`
-            : it.kind === "html" && it.html
-              ? `<div class="chart-html-wrap">${it.html}</div>`
-              : `<p class="no-data">No chart data available.</p>`}
-        </article>`).join("")}
-    </section>`).join("");
-
-  const coverHTML = `
-    <section class="cover${forPrint ? " page-break" : ""}">
-      <div class="cover-brand">gitcorpus.</div>
-      <div class="cover-subtitle">Cross-Stack AI Adoption Report</div>
-      <div class="cover-divider"></div>
-      <div class="cover-meta">
-        <div class="cover-row"><span class="cover-row-label">Stacks compared</span><span class="cover-row-value">${escapeHtmlExport(stacksList || "—")}</span></div>
-        <div class="cover-row"><span class="cover-row-label">Repositories</span><span class="cover-row-value">${totalRepos.toLocaleString()}</span></div>
-        <div class="cover-row"><span class="cover-row-label">Adopters</span><span class="cover-row-value">${adoptedRepos.toLocaleString()}${totalRepos ? ` <span class="cover-row-sub">(${(adoptedRepos / totalRepos * 100).toFixed(1)}%)</span>` : ""}</span></div>
-        <div class="cover-row"><span class="cover-row-label">Visuals included</span><span class="cover-row-value">${visualCount}</span></div>
-        <div class="cover-row"><span class="cover-row-label">Generated</span><span class="cover-row-value">${escapeHtmlExport(date)} · ${escapeHtmlExport(time)}</span></div>
+  const pagesHTML = EXPORT_PAGES.map((pg, idx) => `
+    <section class="ex-page">
+      <header class="ex-header">
+        <div class="ex-header-brand"><span class="ex-brand-mark">gitcorpus.</span><span class="ex-brand-divider">|</span><span class="ex-brand-report">Cross-Stack AI Adoption Report</span></div>
+        <div class="ex-header-meta">${escapeHtmlExport(date)}</div>
+      </header>
+      <div class="ex-intro">
+        <div class="ex-eyebrow">${escapeHtmlExport(pg.eyebrow)}</div>
+        <h2 class="ex-title">${escapeHtmlExport(pg.title)}</h2>
+        <p class="ex-lede">${escapeHtmlExport(pg.lede)}</p>
+        ${idx === 0 ? `
+          <div class="ex-context">
+            <div class="ex-context-item"><span class="ex-context-label">Stacks</span><span class="ex-context-value">${escapeHtmlExport(stacksList || "—")}</span></div>
+            <div class="ex-context-item"><span class="ex-context-label">Repositories</span><span class="ex-context-value">${totalRepos.toLocaleString()}</span></div>
+            <div class="ex-context-item"><span class="ex-context-label">Adopters</span><span class="ex-context-value">${adoptedRepos.toLocaleString()} <span class="ex-context-sub">(${adoptPct}%)</span></span></div>
+          </div>` : ""}
       </div>
-      <div class="cover-footer">A cross-ecosystem view of AI coding-agent adoption, assembled from on-demand GitHub detection runs.</div>
-    </section>`;
+      <div class="ex-grid">
+        ${pg.charts.map(renderChartCell).join("")}
+      </div>
+      <footer class="ex-footer">
+        <span class="ex-footer-left">gitcorpus. — Confidential strategy brief</span>
+        <span class="ex-footer-right">Page ${idx + 1} of ${totalPages}</span>
+      </footer>
+    </section>
+  `).join("");
 
   const css = `
     *{box-sizing:border-box}
-    :root{--brand:#1d3557;--text:#201d16;--muted:#6d6554;--border:#e2dbc6;--surface:#fffdf8;--surface-alt:#f7f4ec;--accent-soft:#eef1f6}
-    html,body{margin:0;padding:0}
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--surface-alt);color:var(--text);font-size:14px;line-height:1.55}
-    .page{max-width:900px;margin:0 auto;padding:3rem 2.5rem}
-    h1,h2,h3,h4{color:var(--brand);margin:0;font-weight:700;letter-spacing:.005em}
-    h2{font-size:1.5rem;margin:0 0 .75rem;padding-bottom:.4rem;border-bottom:2px solid var(--brand)}
-    h3{font-size:1.1rem;margin:0 0 .4rem}
-    a{color:var(--brand)}
-    code{background:var(--accent-soft);padding:.05em .3em;border-radius:3px;font-size:.88em}
-    /* Cover */
-    .cover{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4rem 3rem;margin-bottom:2.5rem;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.04)}
-    .cover-brand{font-size:3rem;font-weight:800;color:var(--brand);letter-spacing:-.02em;margin-bottom:.5rem}
-    .cover-subtitle{font-size:1.3rem;color:var(--text);font-weight:500;margin-bottom:1.5rem}
-    .cover-divider{width:80px;height:3px;background:var(--brand);margin:0 auto 2rem;border-radius:2px}
-    .cover-meta{max-width:520px;margin:0 auto;text-align:left;background:var(--surface-alt);padding:1.25rem 1.5rem;border-radius:8px}
-    .cover-row{display:flex;justify-content:space-between;padding:.4rem 0;border-bottom:1px dashed var(--border)}
-    .cover-row:last-child{border-bottom:none}
-    .cover-row-label{color:var(--muted);font-size:.85rem;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
-    .cover-row-value{color:var(--text);font-weight:500}
-    .cover-footer{margin-top:2rem;color:var(--muted);font-size:.9rem;font-style:italic;max-width:560px;margin-left:auto;margin-right:auto}
-    /* KPIs */
-    .kpi-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.75rem 2rem;margin-bottom:2rem}
-    .kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-top:1rem}
-    .kpi{background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:1rem 1.1rem}
-    .kpi-label{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;margin-bottom:.35rem}
-    .kpi-value{font-size:1.6rem;font-weight:800;color:var(--brand);line-height:1.1;margin-bottom:.25rem}
-    .kpi-sub{font-size:.78rem;color:var(--muted);line-height:1.35}
-    /* Summary table */
-    .summary-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.75rem 2rem;margin-bottom:2rem}
-    .section-intro{color:var(--muted);font-size:.9rem;margin:0 0 1rem}
-    .summary-table{width:100%;border-collapse:collapse;font-size:.92rem}
-    .summary-table th{background:var(--brand);color:#fff;padding:.65rem .75rem;text-align:left;font-weight:600;font-size:.82rem;text-transform:uppercase;letter-spacing:.04em}
-    .summary-table th:not(:first-child){text-align:right}
-    .summary-table td{padding:.6rem .75rem;border-bottom:1px solid var(--border)}
-    .summary-table td.stack-cell{font-weight:600;color:var(--brand)}
-    .summary-table td.num{text-align:right;font-variant-numeric:tabular-nums}
-    .summary-table td.muted{color:var(--muted);font-size:.85rem}
-    .summary-table tr:last-child td{border-bottom:none}
-    /* Chart categories */
-    .category-section{margin-bottom:2.5rem}
-    .category-title{margin-bottom:1.25rem}
-    .chart-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.5rem 1.75rem;margin-bottom:1.5rem;box-shadow:0 1px 4px rgba(0,0,0,.03)}
-    .chart-card h3{color:var(--brand);margin-bottom:.9rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
-    .chart-desc{margin-bottom:1.1rem}
-    .desc-row{margin-bottom:.55rem}
-    .desc-row:last-child{margin-bottom:0}
-    .desc-label{display:inline-block;font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--brand);background:var(--accent-soft);padding:.15rem .5rem;border-radius:3px;margin-right:.5rem;vertical-align:middle}
-    .desc-row p{display:inline;margin:0;color:var(--text);font-size:.92rem;line-height:1.5}
-    .chart-img-wrap{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#fff}
-    .chart-img-wrap img{width:100%;height:auto;display:block}
-    .chart-html-wrap{border:1px solid var(--border);border-radius:6px;padding:.9rem;background:#fff;overflow-x:auto}
-    .chart-html-wrap table{border-collapse:collapse;font-size:.82rem;margin:0 auto}
-    .chart-html-wrap th,.chart-html-wrap td{padding:.35rem .55rem;border:1px solid var(--border);text-align:center;font-variant-numeric:tabular-nums}
-    .chart-html-wrap th{background:var(--accent-soft);color:var(--brand);font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.03em}
-    .chart-html-wrap tr th:first-child,.chart-html-wrap tr td:first-child{text-align:left;font-weight:600;color:var(--brand);background:var(--surface-alt)}
-    .chart-html-wrap .heatmap-cell{color:#201d16;font-weight:500}
-    .chart-html-wrap button,.chart-html-wrap .compare-info-btn,.chart-html-wrap .compare-dl-btn,.chart-html-wrap select{display:none !important}
-    .no-data{color:var(--muted);font-style:italic;padding:1rem;text-align:center}
-    .category-count{display:inline-block;margin-left:.5rem;font-size:.7rem;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;background:var(--surface-alt);padding:.15rem .5rem;border-radius:3px;border:1px solid var(--border);vertical-align:middle}
-    /* Extras */
-    .cover-row-sub{color:var(--muted);font-weight:500;font-size:.9em;margin-left:.3rem}
-    .muted-inline{color:var(--muted);font-size:.82em;margin-left:.2rem}
-    .summary-table td.file-cell{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;word-break:break-all}
-    .agent-chip{display:inline-flex;align-items:baseline;gap:.35rem;background:var(--surface-alt);border:1px solid var(--border);color:var(--brand);padding:.15rem .55rem;border-radius:4px;font-size:.82rem;font-weight:600;margin:.1rem .25rem .1rem 0;line-height:1.5}
-    .agent-chip-n{color:var(--muted);font-weight:500;font-size:.78rem}
+    :root{
+      --brand:#102a43;--brand-soft:#1d3557;--accent:#a8814f;
+      --text:#1a1a1a;--muted:#5f5a52;--border:#d9d2c0;--border-soft:#ebe7d9;
+      --surface:#ffffff;--surface-alt:#fbf8f0;
+    }
+    html,body{margin:0;padding:0;background:#f2eee2}
+    body{
+      font-family:Georgia,"Times New Roman",Times,"Source Serif Pro",serif;
+      color:var(--text);font-size:11pt;line-height:1.5;
+      -webkit-font-smoothing:antialiased;
+    }
+    .ex-doc{display:flex;flex-direction:column;gap:14mm;padding:12mm 0}
+    .ex-page{
+      background:var(--surface);
+      width:210mm;min-height:297mm;
+      margin:0 auto;padding:14mm 16mm 12mm 16mm;
+      display:flex;flex-direction:column;
+      box-shadow:0 2px 12px rgba(0,0,0,.08);
+      position:relative;
+    }
+    /* Header */
+    .ex-header{
+      display:flex;justify-content:space-between;align-items:baseline;
+      padding-bottom:3mm;border-bottom:1.5pt solid var(--brand);
+      margin-bottom:6mm;
+    }
+    .ex-header-brand{display:flex;align-items:baseline;gap:3mm;color:var(--brand)}
+    .ex-brand-mark{
+      font-family:Georgia,serif;font-weight:700;font-size:13pt;
+      letter-spacing:-.01em;color:var(--brand);
+    }
+    .ex-brand-divider{color:var(--border);font-weight:400}
+    .ex-brand-report{
+      font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;
+      font-size:9pt;text-transform:uppercase;letter-spacing:.15em;
+      color:var(--muted);font-weight:600;
+    }
+    .ex-header-meta{
+      font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;
+      font-size:8.5pt;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;
+    }
+    /* Chapter intro */
+    .ex-intro{margin-bottom:5mm}
+    .ex-eyebrow{
+      font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;
+      font-size:8pt;font-weight:700;letter-spacing:.2em;text-transform:uppercase;
+      color:var(--accent);margin-bottom:2mm;
+    }
+    .ex-title{
+      font-family:Georgia,serif;font-weight:700;font-size:22pt;
+      color:var(--brand);margin:0 0 3mm;line-height:1.15;letter-spacing:-.01em;
+    }
+    .ex-lede{
+      font-size:10.5pt;color:var(--text);margin:0;max-width:170mm;
+      line-height:1.5;font-style:italic;
+    }
+    /* Context strip on page 1 */
+    .ex-context{
+      display:flex;gap:0;margin-top:4mm;
+      border-top:.5pt solid var(--border);border-bottom:.5pt solid var(--border);
+      padding:3mm 0;
+    }
+    .ex-context-item{
+      flex:1;display:flex;flex-direction:column;gap:1mm;
+      padding:0 4mm;border-right:.5pt solid var(--border-soft);
+    }
+    .ex-context-item:first-child{padding-left:0}
+    .ex-context-item:last-child{border-right:none;padding-right:0}
+    .ex-context-label{
+      font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;
+      font-size:7.5pt;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+      color:var(--muted);
+    }
+    .ex-context-value{
+      font-family:Georgia,serif;font-size:11pt;color:var(--brand);font-weight:700;
+    }
+    .ex-context-sub{color:var(--muted);font-weight:400;font-size:9.5pt;margin-left:1mm}
+    /* 2x2 chart grid */
+    .ex-grid{
+      display:grid;grid-template-columns:1fr 1fr;
+      gap:5mm 6mm;flex:1;margin-top:3mm;
+    }
+    .ex-chart{
+      display:flex;flex-direction:column;
+      border:.5pt solid var(--border);background:var(--surface);
+      padding:3mm 3.5mm 3mm;border-radius:1mm;
+      break-inside:avoid;page-break-inside:avoid;
+    }
+    .ex-chart-title{
+      font-family:Georgia,serif;font-weight:700;font-size:10.5pt;
+      color:var(--brand);margin:0 0 2mm;line-height:1.25;
+      padding-bottom:1.5mm;border-bottom:.5pt solid var(--border-soft);
+    }
+    .ex-chart-img{
+      flex:1;display:flex;align-items:center;justify-content:center;
+      background:#fff;overflow:hidden;min-height:48mm;max-height:70mm;
+    }
+    .ex-chart-img img{max-width:100%;max-height:70mm;width:auto;height:auto;display:block}
+    .ex-chart-missing{
+      color:var(--muted);font-style:italic;font-size:9pt;
+      border:.5pt dashed var(--border);
+    }
+    .ex-chart-takeaway{
+      font-size:8.5pt;color:var(--text);margin:2mm 0 0;line-height:1.4;
+      padding-top:1.5mm;border-top:.5pt solid var(--border-soft);
+    }
     /* Footer */
-    .doc-footer{margin-top:3rem;padding-top:1.25rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:.82rem}
-    .doc-footer .brand{color:var(--brand);font-weight:700}
+    .ex-footer{
+      display:flex;justify-content:space-between;align-items:center;
+      margin-top:5mm;padding-top:3mm;border-top:.5pt solid var(--border);
+      font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;
+      font-size:7.5pt;color:var(--muted);letter-spacing:.1em;text-transform:uppercase;
+    }
+    .ex-footer-left{font-weight:600}
+    .ex-footer-right{font-weight:400}
     /* Print */
-    .page-break{page-break-before:always}
-    .avoid-break{page-break-inside:avoid}
     ${forPrint ? `
-      @page{size:A4;margin:14mm 14mm 18mm 14mm}
+      @page{size:A4;margin:0}
       @media print{
-        body{background:#fff}
-        .page{max-width:none;margin:0;padding:0}
-        .cover{box-shadow:none;border-color:#d0c8ae;margin-bottom:0}
-        .kpi-section,.summary-section,.chart-card{box-shadow:none;break-inside:avoid;page-break-inside:avoid}
-        .kpi-grid{grid-template-columns:repeat(2,1fr)}
-        .cover-footer{font-style:normal}
+        html,body{background:#fff}
+        .ex-doc{gap:0;padding:0}
+        .ex-page{
+          width:auto;min-height:0;height:auto;
+          margin:0;box-shadow:none;
+          padding:12mm 14mm 10mm 14mm;
+          page-break-after:always;break-after:page;
+        }
+        .ex-page:last-child{page-break-after:auto;break-after:auto}
+        .ex-chart{box-shadow:none}
       }
     ` : ""}
   `;
+
+  const autoPrintScript = autoPrint
+    ? `<script>window.addEventListener("load",function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},600);});</script>`
+    : "";
 
   return `<!DOCTYPE html><html lang="en"><head>
 <meta charset="utf-8">
@@ -5675,17 +5990,10 @@ function buildExportHTML(images, htmlBlocks, forPrint) {
 <title>Cross-Stack AI Adoption Report — gitcorpus.</title>
 <style>${css}</style>
 </head><body>
-<div class="page">
-  ${coverHTML}
-  ${kpiHTML}
-  ${summaryHTML}
-  ${extraTablesHTML}
-  ${chartSections}
-  <div class="doc-footer">
-    <span class="brand">gitcorpus.</span>
-    <span>Cross-Stack AI Adoption · ${escapeHtmlExport(date)}</span>
-  </div>
+<div class="ex-doc">
+  ${pagesHTML}
 </div>
+${autoPrintScript}
 </body></html>`;
 }
 
@@ -5705,11 +6013,11 @@ function setExportBusy(isBusy) {
 
 async function exportHTML() {
   setExportBusy(true);
-  showLoader("Preparing HTML report…");
+  showLoader("Rendering", { immediate: true });
+  // Let the loader actually paint before we start mutating tab visibility.
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   try {
-    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Capturing all visuals…");
     const { images, htmlBlocks } = await captureAllVisuals();
-    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Building document…");
     const blob = new Blob([buildExportHTML(images, htmlBlocks, false)], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = `gitcorpus_cross-stack_${new Date().toISOString().slice(0,10)}.html`; a.click();
@@ -5719,18 +6027,47 @@ async function exportHTML() {
     setExportBusy(false);
   }
 }
+
+// Hidden iframe → print dialog. No pop-up window = no pop-up blocker,
+// and no document.write of multi-MB strings that crash Chrome.
+function _printViaIframe(html) {
+  return new Promise(resolve => {
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const blobUrl = URL.createObjectURL(blob);
+    const iframe = document.createElement("iframe");
+    iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none";
+    iframe.setAttribute("aria-hidden", "true");
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+      setTimeout(() => { try { iframe.remove(); } catch (_) {} }, 60000);
+      resolve();
+    };
+    iframe.addEventListener("load", () => {
+      setTimeout(() => {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+        } catch (_) {}
+        cleanup();
+      }, 400);
+    });
+    iframe.src = blobUrl;
+    document.body.appendChild(iframe);
+  });
+}
+
 async function exportPDF() {
   setExportBusy(true);
-  showLoader("Preparing PDF…");
+  showLoader("Rendering", { immediate: true });
+  // Let the loader paint a full frame before captureAllVisuals starts toggling panels.
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   try {
-    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Capturing all visuals…");
     const { images, htmlBlocks } = await captureAllVisuals();
-    _loaderState.labelEl && (_loaderState.labelEl.textContent = "Opening print window…");
-    const win = window.open("", "_blank");
-    if (!win) { alert("Allow pop-ups to export PDF, then try again."); return; }
-    win.document.write(buildExportHTML(images, htmlBlocks, true));
-    win.document.close();
-    win.addEventListener("load", () => setTimeout(() => { win.focus(); win.print(); }, 500));
+    const html = buildExportHTML(images, htmlBlocks, true, /* autoPrint */ false);
+    await _printViaIframe(html);
   } finally {
     hideLoader();
     setExportBusy(false);
@@ -5746,8 +6083,32 @@ document.querySelectorAll(".compare-tab").forEach(btn => {
     document.querySelectorAll(".compare-tab-panel").forEach(p => { p.hidden = true; });
     btn.classList.add("active"); btn.setAttribute("aria-selected","true");
     activeTab = btn.dataset.tab;
-    document.getElementById("tab-" + activeTab).hidden = false;
-    withLoader(`Loading ${btn.textContent.trim()}…`, renderActiveTab);
+    const panel = document.getElementById("tab-" + activeTab);
+    panel.hidden = false;
+    panel.style.visibility = "";  // Ensure visible for cache-hit path too.
+
+    // Cache hit: this tab was already rendered at the current data version and
+    // nothing has changed since. Chart.js canvases retained their bitmaps
+    // across the hidden toggle, so the charts are still on screen. Just show
+    // the panel — no re-render, no computation, no latency.
+    if (_tabRenderedVersion[activeTab] === _dataVersion) {
+      return;
+    }
+
+    // Cache miss: hide content behind the loader while we render.
+    panel.style.visibility = "hidden";
+    showLoader(`Loading ${btn.textContent.trim()}…`, { immediate: true });
+    requestAnimationFrame(() => {
+      setTimeout(async () => {
+        try { await renderActiveTab(); }
+        finally {
+          requestAnimationFrame(() => {
+            panel.style.visibility = "";
+            hideLoader();
+          });
+        }
+      }, 0);
+    });
   });
 });
 
@@ -5833,7 +6194,7 @@ document.getElementById("compare-clear-all")?.addEventListener("click", clearAll
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const csvText = await resp.text();
-      _loaderState.labelEl && (_loaderState.labelEl.textContent = "Parsing results…");
+      _setLoaderLabel("Parsing results");
       const rows = await new Promise((res) => {
         Papa.parse(csvText, { header: true, skipEmptyLines: true, complete: r => res(r.data) });
       });
@@ -5856,7 +6217,14 @@ document.getElementById("compare-clear-all")?.addEventListener("click", clearAll
   loadRuns();
 })();
 
-hydrateStacks().then(ok => { if (ok) refreshStackTable(); });
+(function bootstrapHydration() {
+  let hadSaved = false;
+  try { hadSaved = localStorage.getItem(_HAS_STACKS_KEY) === "1"; } catch (_) {}
+  if (hadSaved) showLoader("Restoring your datasets…", { immediate: true });
+  hydrateStacks()
+    .then(ok => { if (ok) refreshStackTable(); })
+    .finally(() => { if (hadSaved) hideLoader(); });
+})();
 
 // ── Sidebar collapse/pin ─────────────────────────────────────────────────────
 (function() {
@@ -5881,6 +6249,6 @@ hydrateStacks().then(ok => { if (ok) refreshStackTable(); });
 
 document.getElementById("btn-export-html")?.addEventListener("click", exportHTML);
 document.getElementById("btn-export-pdf")?.addEventListener("click",  exportPDF);
-document.getElementById("theme-toggle")?.addEventListener("click",    () => setTimeout(renderActiveTab, 80));
+document.getElementById("theme-toggle")?.addEventListener("click",    () => { bumpDataVersion(); setTimeout(renderActiveTab, 80); });
 
 })();
