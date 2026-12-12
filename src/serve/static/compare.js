@@ -330,7 +330,7 @@ async function idbGet() {
 }
 const _HAS_STACKS_KEY = "gc_compare_has_stacks";
 function persistStacks() {
-  const payload = stacks.map(s => ({ filename: s.filename, label: s.label, rows: s.rows }));
+  const payload = stacks.map(s => ({ filename: s.filename, label: s.label, rows: s.rows, source: s.source, runId: s.runId }));
   idbPut(payload);
   try {
     if (payload.length) localStorage.setItem(_HAS_STACKS_KEY, "1");
@@ -342,7 +342,7 @@ async function hydrateStacks() {
   if (Array.isArray(payload)) {
     for (const s of payload) {
       if (!s || !Array.isArray(s.rows) || !s.rows.length) continue;
-      stacks.push({ filename: s.filename, label: s.label, rows: s.rows, enriched: s.rows.map(enrichRow) });
+      stacks.push({ filename: s.filename, label: s.label, rows: s.rows, enriched: s.rows.map(enrichRow), source: s.source, runId: s.runId });
     }
   }
   // Consume a one-shot "pending" upload (from Open in Compare stacks)
@@ -5204,12 +5204,16 @@ function buildStackRow(idx) {
   const ci = wilsonCI(agentic, total);
   const tr = document.createElement("tr");
   tr.dataset.idx = idx;
+  const downloadCell = s.source === "detection"
+    ? `<button class="button ghost compare-download" data-idx="${idx}" title="Download CSV with chosen columns" aria-label="Download CSV for ${escHtml(s.label)}">⬇ CSV</button>`
+    : "";
   tr.innerHTML = `
     <td><span class="compare-stack-dot" style="background:${stackColorForLabel(s.label)}"></span>${escHtml(s.filename)}</td>
     <td><input class="field-input compare-label-input" type="text" value="${escHtml(s.label)}" data-idx="${idx}" aria-label="Stack label"></td>
     <td>${total.toLocaleString()}</td>
     <td>${agentic.toLocaleString()}</td>
     <td>${pct(ci.mid)}</td>
+    <td class="compare-download-cell">${downloadCell}</td>
     <td><button class="button ghost compare-remove" data-idx="${idx}" aria-label="Remove ${escHtml(s.label)}">✕</button></td>`;
   return tr;
 }
@@ -5275,6 +5279,206 @@ function clearAllStacks() {
   document.getElementById("compare-empty").hidden = false;
   refreshStackTable();
   persistStacks();
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// COLUMN PICKER MODAL (for detection CSV download)
+// ══════════════════════════════════════════════════════════════════════════════
+(function injectColumnPickerStyles() {
+  if (document.getElementById("gc-colpicker-style")) return;
+  const s = document.createElement("style");
+  s.id = "gc-colpicker-style";
+  s.textContent = `
+    .gc-colpicker-overlay{position:fixed;inset:0;background:rgba(10,12,16,.55);z-index:9998;display:flex;align-items:center;justify-content:center}
+    .gc-colpicker{background:var(--panel-bg,#1a1d22);color:var(--text,#e8eaee);border:1px solid var(--border,#2a2e35);border-radius:8px;width:min(880px,92vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.5);font-family:inherit}
+    .gc-colpicker-head{display:flex;align-items:center;justify-content:space-between;padding:.9rem 1.1rem;border-bottom:1px solid var(--border,#2a2e35)}
+    .gc-colpicker-head h3{margin:0;font-size:1rem;font-weight:600}
+    .gc-colpicker-close{background:transparent;border:0;color:inherit;font-size:1.1rem;cursor:pointer;padding:.25rem .5rem;line-height:1;opacity:.75}
+    .gc-colpicker-close:hover{opacity:1}
+    .gc-colpicker-body{display:grid;grid-template-columns:1fr auto 1fr auto;gap:.6rem;padding:1rem;flex:1;min-height:0}
+    .gc-colpicker-pane{display:flex;flex-direction:column;min-height:0}
+    .gc-colpicker-pane > label{font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;opacity:.7;margin-bottom:.3rem}
+    .gc-colpicker-list{flex:1;min-height:260px;max-height:50vh;overflow-y:auto;background:var(--input-bg,#0f1115);border:1px solid var(--border,#2a2e35);border-radius:4px;padding:.25rem;list-style:none;margin:0}
+    .gc-colpicker-list li{padding:.3rem .5rem;cursor:pointer;border-radius:3px;font-size:.85rem;user-select:none}
+    .gc-colpicker-list li:hover{background:rgba(255,255,255,.05)}
+    .gc-colpicker-list li.selected{background:#2b6cb0;color:#fff}
+    .gc-colpicker-arrows{display:flex;flex-direction:column;justify-content:center;gap:.3rem}
+    .gc-colpicker-arrows button{background:var(--input-bg,#0f1115);border:1px solid var(--border,#2a2e35);color:inherit;border-radius:4px;padding:.3rem .6rem;cursor:pointer;font-size:.9rem;min-width:40px}
+    .gc-colpicker-arrows button:hover:not(:disabled){background:rgba(255,255,255,.08)}
+    .gc-colpicker-arrows button:disabled{opacity:.35;cursor:not-allowed}
+    .gc-colpicker-foot{display:flex;align-items:center;justify-content:space-between;padding:.75rem 1.1rem;border-top:1px solid var(--border,#2a2e35);gap:.5rem;flex-wrap:wrap}
+    .gc-colpicker-foot .gc-colpicker-count{opacity:.7;font-size:.8rem}
+    .gc-colpicker-foot-actions{display:flex;gap:.5rem;margin-left:auto}
+  `;
+  document.head.appendChild(s);
+})();
+
+function openColumnPicker(allCols, initialSelected, { title = "Choose columns for download" } = {}) {
+  return new Promise((resolve) => {
+    const selectedCols = (initialSelected && initialSelected.length ? initialSelected : allCols.slice());
+    const availableCols = allCols.filter(c => !selectedCols.includes(c));
+
+    const overlay = document.createElement("div");
+    overlay.className = "gc-colpicker-overlay";
+    overlay.innerHTML = `
+      <div class="gc-colpicker" role="dialog" aria-modal="true" aria-label="${title}">
+        <div class="gc-colpicker-head">
+          <h3>${title}</h3>
+          <button class="gc-colpicker-close" aria-label="Close">✕</button>
+        </div>
+        <div class="gc-colpicker-body">
+          <div class="gc-colpicker-pane"><label>Available</label><ul class="gc-colpicker-list" data-side="avail"></ul></div>
+          <div class="gc-colpicker-arrows" data-role="transfer">
+            <button data-act="all-right" title="Move all to selected">»</button>
+            <button data-act="right"     title="Move selected to right">›</button>
+            <button data-act="left"      title="Move selected to left">‹</button>
+            <button data-act="all-left"  title="Move all to available">«</button>
+          </div>
+          <div class="gc-colpicker-pane"><label>Selected (order used in CSV)</label><ul class="gc-colpicker-list" data-side="sel"></ul></div>
+          <div class="gc-colpicker-arrows" data-role="reorder">
+            <button data-act="top"    title="Move to top">⤒</button>
+            <button data-act="up"     title="Move up">↑</button>
+            <button data-act="down"   title="Move down">↓</button>
+            <button data-act="bottom" title="Move to bottom">⤓</button>
+          </div>
+        </div>
+        <div class="gc-colpicker-foot">
+          <button class="button ghost" data-act="reset">Reset to all columns</button>
+          <span class="gc-colpicker-count"></span>
+          <div class="gc-colpicker-foot-actions">
+            <button class="button ghost" data-act="cancel">Cancel</button>
+            <button class="button" data-act="ok">Download CSV</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const availUl = overlay.querySelector('[data-side="avail"]');
+    const selUl   = overlay.querySelector('[data-side="sel"]');
+    const countEl = overlay.querySelector(".gc-colpicker-count");
+    const highlight = { avail: new Set(), sel: new Set() };
+
+    function render() {
+      const renderOne = (ul, cols, side) => {
+        ul.innerHTML = "";
+        cols.forEach(col => {
+          const li = document.createElement("li");
+          li.textContent = col;
+          li.dataset.col = col;
+          if (highlight[side].has(col)) li.classList.add("selected");
+          li.addEventListener("click", (ev) => {
+            if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
+              highlight[side].has(col) ? highlight[side].delete(col) : highlight[side].add(col);
+            } else {
+              highlight[side].clear();
+              highlight[side].add(col);
+            }
+            render();
+          });
+          li.addEventListener("dblclick", () => {
+            if (side === "avail") move(availableCols, selectedCols, [col]);
+            else move(selectedCols, availableCols, [col]);
+            highlight.avail.clear(); highlight.sel.clear();
+            render();
+          });
+          ul.appendChild(li);
+        });
+      };
+      renderOne(availUl, availableCols, "avail");
+      renderOne(selUl, selectedCols, "sel");
+      countEl.textContent = `${selectedCols.length} of ${allCols.length} columns selected`;
+    }
+
+    function move(from, to, cols) {
+      cols.forEach(c => {
+        const i = from.indexOf(c); if (i >= 0) from.splice(i, 1);
+        if (!to.includes(c)) to.push(c);
+      });
+    }
+
+    overlay.querySelector('[data-role="transfer"]').addEventListener("click", (ev) => {
+      const b = ev.target.closest("button"); if (!b) return;
+      const act = b.dataset.act;
+      if (act === "right") { move(availableCols, selectedCols, [...highlight.avail]); highlight.avail.clear(); }
+      else if (act === "left") { move(selectedCols, availableCols, [...highlight.sel]); highlight.sel.clear(); }
+      else if (act === "all-right") { move(availableCols, selectedCols, availableCols.slice()); highlight.avail.clear(); }
+      else if (act === "all-left") { move(selectedCols, availableCols, selectedCols.slice()); highlight.sel.clear(); }
+      render();
+    });
+
+    overlay.querySelector('[data-role="reorder"]').addEventListener("click", (ev) => {
+      const b = ev.target.closest("button"); if (!b) return;
+      const act = b.dataset.act;
+      const picked = [...highlight.sel];
+      if (!picked.length) return;
+      const idxs = picked.map(c => selectedCols.indexOf(c)).filter(i => i >= 0).sort((a,b) => a - b);
+      if (act === "up") {
+        for (const i of idxs) if (i > 0 && !idxs.includes(i-1)) {
+          [selectedCols[i-1], selectedCols[i]] = [selectedCols[i], selectedCols[i-1]];
+        }
+      } else if (act === "down") {
+        for (const i of idxs.slice().reverse()) if (i < selectedCols.length - 1 && !idxs.includes(i+1)) {
+          [selectedCols[i+1], selectedCols[i]] = [selectedCols[i], selectedCols[i+1]];
+        }
+      } else if (act === "top") {
+        const keep = selectedCols.filter(c => !picked.includes(c));
+        selectedCols.splice(0, selectedCols.length, ...picked, ...keep);
+      } else if (act === "bottom") {
+        const keep = selectedCols.filter(c => !picked.includes(c));
+        selectedCols.splice(0, selectedCols.length, ...keep, ...picked);
+      }
+      render();
+    });
+
+    function close(result) {
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+      resolve(result);
+    }
+    function onKey(e) { if (e.key === "Escape") close(null); }
+    document.addEventListener("keydown", onKey);
+
+    overlay.querySelector('[data-act="cancel"]').addEventListener("click", () => close(null));
+    overlay.querySelector('.gc-colpicker-close').addEventListener("click", () => close(null));
+    overlay.querySelector('[data-act="reset"]').addEventListener("click", () => {
+      selectedCols.splice(0, selectedCols.length, ...allCols);
+      availableCols.splice(0, availableCols.length);
+      highlight.avail.clear(); highlight.sel.clear();
+      render();
+    });
+    overlay.querySelector('[data-act="ok"]').addEventListener("click", () => {
+      if (!selectedCols.length) { alert("Pick at least one column."); return; }
+      close(selectedCols.slice());
+    });
+    overlay.addEventListener("click", (ev) => { if (ev.target === overlay) close(null); });
+
+    render();
+  });
+}
+
+function downloadStackAsCSV(stack, columns) {
+  const csv = Papa.unparse({
+    fields: columns,
+    data: stack.rows.map(r => columns.map(c => (r[c] == null ? "" : r[c]))),
+  });
+  const safeLabel = (stack.label || stack.filename || "detection").replace(/[^a-zA-Z0-9._-]+/g, "-");
+  const name = `${safeLabel}_custom.csv`;
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleStackDownload(idx) {
+  const s = stacks[idx];
+  if (!s || !s.rows || !s.rows.length) return;
+  const allCols = Object.keys(s.rows[0] || {});
+  const chosen = await openColumnPicker(allCols, s._lastExportCols || allCols);
+  if (!chosen) return;
+  s._lastExportCols = chosen;
+  downloadStackAsCSV(s, chosen);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -6124,7 +6328,8 @@ if (dropzone) {
 if (fileInput) { fileInput.addEventListener("change", () => { addFiles([...fileInput.files]); fileInput.value = ""; }); }
 
 document.getElementById("compare-stacks-tbody")?.addEventListener("click", e => {
-  const btn = e.target.closest(".compare-remove"); if (btn) removeStack(parseInt(btn.dataset.idx, 10));
+  const rem = e.target.closest(".compare-remove"); if (rem) { removeStack(parseInt(rem.dataset.idx, 10)); return; }
+  const dl  = e.target.closest(".compare-download"); if (dl)  { handleStackDownload(parseInt(dl.dataset.idx, 10)); return; }
 });
 document.getElementById("compare-stacks-tbody")?.addEventListener("change", e => {
   const inp = e.target.closest(".compare-label-input"); if (!inp) return;
@@ -6200,7 +6405,7 @@ document.getElementById("compare-clear-all")?.addEventListener("click", clearAll
       });
       if (!rows || !rows.length) throw new Error("empty dataset");
       const filename = `run-${runId}-${stack.replace(/[^a-zA-Z0-9._-]+/g, "-")}.csv`;
-      stacks.push({ filename, label: stack, rows, enriched: rows.map(enrichRow) });
+      stacks.push({ filename, label: stack, rows, enriched: rows.map(enrichRow), source: "detection", runId });
       refreshStackTable();
       persistStacks();
       status.textContent = `Loaded ${rows.length} rows as "${stack}".`;
