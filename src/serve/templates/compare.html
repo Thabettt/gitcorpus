@@ -11,8 +11,23 @@
   <div id="compare-upload-area">
     <div id="compare-dropzone" class="compare-dropzone" role="button" tabindex="0" aria-label="Drop CSV files here or click to browse">
       <p class="compare-dropzone-label">Drop CSV files here or <label for="compare-file-input" class="compare-browse-link">browse</label></p>
-      <p class="muted compare-dropzone-hint">Each file = one stack. Files need <code>commit_adoption</code> (or <code>adoption_level</code>) and optionally <code>stack</code>, <code>country</code>, <code>agents_found</code>, <code>created_at</code>, <code>stars</code>, <code>commit_ratio</code>.</p>
+      <p class="muted compare-dropzone-hint">Each file = one stack. Files need <code>commit_adoption</code> (or <code>adoption_level</code>) and optionally <code>stack</code>, <code>country</code>, <code>agents_found</code>, <code>repo_created_at</code>, <code>stars</code>, <code>commit_ratio</code>.</p>
       <input id="compare-file-input" type="file" accept=".csv" multiple hidden>
+    </div>
+
+    <div id="compare-run-picker" class="compare-run-picker">
+      <div class="compare-run-picker-head">
+        <strong>Or import from a finished detection</strong>
+        <span class="muted compare-run-picker-hint">Loads the same integrated CSV that <code>Export for Compare stacks</code> produces — no download step.</span>
+      </div>
+      <div class="compare-run-picker-row">
+        <label for="compare-run-select" class="muted">Detection:</label>
+        <select id="compare-run-select" class="compare-run-select"><option value="">Loading…</option></select>
+        <label for="compare-run-stack" class="muted">Stack label:</label>
+        <input id="compare-run-stack" class="field-input compare-run-stack" type="text" placeholder="e.g. JS/TS" aria-label="Stack label for imported detection">
+        <button id="compare-run-load" class="button" type="button" disabled>Load detection</button>
+        <span id="compare-run-status" class="muted" aria-live="polite"></span>
+      </div>
     </div>
 
     <div id="compare-stacks" class="compare-stacks" hidden>
@@ -59,6 +74,7 @@
         <!-- ── Tab 1: Overview ───────────────────────────────────────────── -->
         <div id="tab-overview" class="compare-tab-panel">
           <div id="compare-kpi-grid" class="compare-kpi-grid"></div>
+          <p id="compare-kpi-note" class="compare-kpi-note"></p>
           <div class="compare-chart-card compare-chart-full">
             <h3>Adoption Rate by Stack <span class="muted" style="font-weight:400;font-size:.8rem">(share of repos with any AI signal — <code>agentic_present</code>, 95% Wilson CI)</span></h3>
             <div class="compare-chart-wrap"><canvas id="chart-adoption-bars"></canvas></div>
@@ -66,7 +82,7 @@
           <div class="compare-chart-grid" style="margin-top:1.5rem">
             <div class="compare-chart-card">
               <h3>Adoption Depth <span class="muted" style="font-weight:400;font-size:.8rem">(level mix per stack)</span></h3>
-              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>adoption_level</code>: experimental → pervasive.</p>
+              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>adoption_level</code>: latent → pervasive. "Latent" = tooling present / branch or file evidence, no AI-authored commits yet.</p>
               <div class="compare-chart-wrap"><canvas id="chart-adoption-depth"></canvas></div>
             </div>
             <div class="compare-chart-card">
@@ -98,7 +114,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Multi-Agent Concentration</h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">How many distinct agent families co-exist per repo.</p>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">How many distinct named agent families co-exist per repo. The <code>Generic</code> catch-all is excluded so counts reflect real tool co-adoption.</p>
             <div class="compare-chart-wrap"><canvas id="chart-agent-concentration"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -235,6 +251,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Cumulative Agentic Repos per Country</h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Scoped to the committing cohort (AI-authored commits) — latent adopters are excluded because they lack a reliable adoption date.</p>
             <div class="compare-chart-wrap"><canvas id="chart-country-cumulative"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -285,19 +302,19 @@
             <div class="compare-chart-wrap"><canvas id="chart-cumulative-adopters"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Age-Delay Distribution <span class="muted" style="font-weight:400;font-size:.8rem">(how long after a repo was born did AI arrive?)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, agentic repos binned by the gap between their oldest scanned commit and their first AI signal. Grouped bars = % of each stack's agentic repos per bin, so corpus-size doesn't dominate. Complements Greenfield vs Retrofit (which uses coarser named buckets).</p>
-            <div class="compare-chart-wrap" style="height:360px"><canvas id="chart-age-delay-hist"></canvas></div>
-          </div>
-          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-            <h3>Greenfield vs Retrofit <span class="muted" style="font-weight:400;font-size:.8rem">(gap: oldest scanned commit → first AI signal)</span></h3>
-            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">A short gap means AI landed near the project's birth (greenfield). A long gap means it was retrofitted onto an older repo. Shares normalize to 100% within each stack.</p>
-            <div class="compare-chart-wrap"><canvas id="chart-retrofit-greenfield"></canvas></div>
-          </div>
-          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Adoption Momentum <span class="muted" style="font-weight:400;font-size:.8rem">(cumulative lookback windows)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, the share of its agentic repos whose first AI signal fell inside each lookback window. Steeper left-to-right rise = older, more mature adoption; flatter = recent push.</p>
             <div class="compare-chart-wrap"><canvas id="chart-adoption-momentum"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Time from Repo Creation to First AI Signal <span class="muted" style="font-weight:400;font-size:.8rem">(distribution per stack)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack's agentic repos, distribution of the gap between <em>repo creation on GitHub</em> and the first AI signal. Measures how early in a repo's GitHub life AI adoption happens — not true project birth (imported/migrated repos appear younger than they are).</p>
+            <div class="compare-chart-wrap"><canvas id="chart-age-delay-hist"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Greenfield vs Retrofit Adoption <span class="muted" style="font-weight:400;font-size:.8rem">(repo-creation anchor, 100% stacked)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Same gap as above, bucketed. Greenfield = AI landed within a week of repo creation on GitHub; Retrofit = adopted a year or more later. Compares each stack's adoption timing profile.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-retrofit-greenfield"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>AI-Authored Commit Depth per Stack <span class="muted" style="font-weight:400;font-size:.8rem">(100% stacked)</span></h3>
@@ -369,6 +386,7 @@
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
             <h3>Agent Market Share Over Time (Top 7 Agents)</h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Scoped to the committing cohort (AI-authored commits) — latent adopters are excluded because they lack a reliable adoption date.</p>
             <div class="compare-chart-wrap"><canvas id="chart-agent-market-share"></canvas></div>
           </div>
           <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
@@ -376,29 +394,23 @@
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">% of repos with the row agent that also have the column agent.</p>
             <div id="compare-cooccurrence-table"></div>
           </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption Rate by License <span class="muted" style="font-weight:400;font-size:.8rem">(per stack)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Reads <code>license_spdx</code> (GitHub's SPDX identifier). Buckets: MIT and Apache-2.0 broken out individually (dominant permissive licences); GPL/AGPL/LGPL combined as <strong>Copyleft</strong>; BSD/MPL/ISC/Unlicense/etc. combined as <strong>Other Permissive</strong>; <strong>NOASSERTION</strong> = LICENSE file present but SPDX-unmappable (custom/truncated text); <strong>No License</strong> = no LICENSE file at all. Bars hidden when the stack × bucket sample falls below 30 repos; hover to see the suppressed sample size.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-license-adoption"></canvas></div>
+          </div>
 
           <!-- JS/TS-only composition (seed-phase lockfile / language / size stratum) -->
           <div id="compare-jsts-composition" style="margin-top:2rem" hidden>
             <h2 style="margin:1.5rem 0 .25rem;font-size:1.05rem">JS/TS Stack Composition <span class="muted" style="font-weight:400;font-size:.8rem">(seed-phase metadata; applies to the JS/TS stack only)</span></h2>
-            <p class="muted" style="margin:.1rem 0 1rem;font-size:.85rem">Reads <code>ecosystem_type</code>, <code>primary_language_detected</code>, and <code>size_stratum</code>, joined from the seed corpus. Bars with n&lt;30 are rendered faded; heatmap cells with n&lt;30 show the rate greyed out.</p>
-            <div class="compare-chart-grid">
-              <div class="compare-chart-card">
-                <h3>Adoption Rate by Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(lockfile detected at seed)</span></h3>
-                <div class="compare-chart-wrap"><canvas id="chart-jsts-ecosystem"></canvas></div>
-              </div>
-              <div class="compare-chart-card">
-                <h3>Adoption Rate by Primary Language <span class="muted" style="font-weight:400;font-size:.8rem">(TypeScript · JavaScript)</span></h3>
-                <div class="compare-chart-wrap"><canvas id="chart-jsts-language"></canvas></div>
-              </div>
+            <p class="muted" style="margin:.1rem 0 1rem;font-size:.85rem">Reads <code>ecosystem_type</code> and <code>size_stratum</code>, joined from the seed corpus. Bars with n&lt;30 are rendered faded.</p>
+            <div class="compare-chart-card compare-chart-full">
+              <h3>Adoption Rate by Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(lockfile detected at seed)</span></h3>
+              <div class="compare-chart-wrap"><canvas id="chart-jsts-ecosystem"></canvas></div>
             </div>
             <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
               <h3>Adoption Rate by Seed Size Stratum <span class="muted" style="font-weight:400;font-size:.8rem">(small · medium · large)</span></h3>
               <div class="compare-chart-wrap"><canvas id="chart-jsts-size-stratum"></canvas></div>
-            </div>
-            <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
-              <h3>Language × Package Manager <span class="muted" style="font-weight:400;font-size:.8rem">(adoption rate per cell)</span></h3>
-              <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Cells with n&lt;30 are shown greyed out.</p>
-              <div id="compare-jsts-lang-eco-heatmap"></div>
             </div>
           </div>
         </div>
@@ -417,7 +429,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf34"></script>
+<script src="/static/compare.js?v=perf69"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -743,32 +755,54 @@
 }
 .compare-info-btn:active { transform: translateY(1px); }
 
+.compare-info-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(32, 29, 22, 0.42);
+  backdrop-filter: blur(1.5px);
+  animation: compareInfoBackdropIn .15s ease-out;
+}
+@keyframes compareInfoBackdropIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 .compare-info-pop {
-  position: absolute;
-  z-index: 50;
-  width: 320px;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1000;
+  width: 480px;
   max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
   background: var(--gc-surface, #fffdf8);
   color: var(--gc-text, #201d16);
   border: 1px solid var(--gc-border, #e2dbc6);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
-  padding: .9rem 1rem .85rem;
-  font-size: .82rem;
-  line-height: 1.45;
-  animation: compareInfoPopFadeIn .14s ease-out;
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.28), 0 4px 12px rgba(0,0,0,.14);
+  padding: 0;
+  font-size: .9rem;
+  line-height: 1.5;
+  animation: compareInfoPopIn .18s cubic-bezier(.2,.9,.3,1.1);
 }
-@keyframes compareInfoPopFadeIn {
-  from { opacity: 0; transform: translateY(-3px); }
-  to   { opacity: 1; transform: translateY(0); }
+@keyframes compareInfoPopIn {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(.96); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 .compare-info-pop-header {
-  display: flex; align-items: flex-start; justify-content: space-between;
-  gap: .5rem; margin-bottom: .4rem;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .5rem;
+  padding: 1rem 1.1rem .75rem;
+  border-bottom: 1px solid var(--gc-border, #e2dbc6);
+  position: sticky; top: 0;
+  background: var(--gc-surface, #fffdf8);
+  border-radius: 12px 12px 0 0;
 }
 .compare-info-pop h5 {
   margin: 0;
-  font-size: .9rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--gc-accent, #1d3557);
   letter-spacing: .01em;
@@ -776,39 +810,75 @@
 .compare-info-pop-close {
   background: transparent;
   border: 0;
-  padding: 0 .1rem;
+  width: 28px; height: 28px;
+  padding: 0;
   color: var(--gc-muted, #6d6554);
-  font-size: 1rem;
+  font-size: 1.3rem;
   line-height: 1;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 6px;
+  transition: background .12s, color .12s;
 }
-.compare-info-pop-close:hover { color: var(--gc-text, #201d16); }
-.compare-info-pop p { margin: .35rem 0; }
+.compare-info-pop-close:hover {
+  color: var(--gc-text, #201d16);
+  background: color-mix(in srgb, var(--gc-accent, #1d3557) 10%, transparent);
+}
+.compare-info-pop-content { padding: .85rem 1.1rem 1rem; }
+.compare-info-pop-row {
+  display: block;
+  margin-bottom: .75rem;
+}
+.compare-info-pop-row:last-child { margin-bottom: 0; }
+.compare-info-pop-label {
+  display: block;
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--gc-accent, #1d3557);
+  margin-bottom: .18rem;
+}
+.compare-info-pop-body {
+  display: block;
+  color: var(--gc-text, #201d16);
+}
+.compare-info-pop-desc {
+  margin: .5rem 0 0;
+  padding-top: .55rem;
+  border-top: 1px dashed var(--gc-border, #e2dbc6);
+  color: var(--gc-muted, #6d6554);
+  font-size: .82rem;
+}
+.compare-info-pop-stacks { margin-top: .6rem; }
 .compare-info-pop .compare-info-stack {
   display: inline-block;
-  font-size: .72rem;
+  font-size: .68rem;
   font-weight: 600;
   letter-spacing: .04em;
   text-transform: uppercase;
-  padding: .12rem .45rem;
+  padding: .14rem .5rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--gc-accent, #1d3557) 10%, transparent);
   color: var(--gc-accent, #1d3557);
   margin-right: .3rem; margin-bottom: .25rem;
 }
+.compare-info-pop-findings {
+  margin-top: .75rem;
+  padding-top: .55rem;
+  border-top: 1px dashed var(--gc-border, #e2dbc6);
+}
+.compare-info-pop-findings h6 {
+  margin: 0 0 .3rem;
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--gc-accent, #1d3557);
+}
 .compare-info-pop ul {
-  margin: .4rem 0 0; padding-left: 1.1rem;
+  margin: 0; padding-left: 1.1rem;
 }
 .compare-info-pop li { margin: .15rem 0; }
-.compare-info-pop .compare-info-pop-hint {
-  margin-top: .55rem;
-  padding-top: .45rem;
-  border-top: 1px dashed var(--gc-border, #e2dbc6);
-  color: var(--gc-muted, #6d6554);
-  font-size: .76rem;
-  font-style: italic;
-}
 
 .compare-empty-note {
   font-size: .82rem;
@@ -905,6 +975,24 @@
   height: 60px;
 }
 
+/* ── Run picker ───────────────────────────────────────────────────────────── */
+.compare-run-picker {
+  border: 1px solid var(--gc-border, #e2dbc6);
+  border-radius: var(--gc-radius, 6px);
+  padding: .8rem 1rem;
+  margin-bottom: 1.5rem;
+  background: var(--gc-surface, #fffdf8);
+}
+.compare-run-picker-head { margin-bottom: .55rem; font-size: .9rem; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+.compare-run-picker-hint { font-size: .78rem; }
+.compare-run-picker-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.compare-run-select {
+  padding: .3rem .5rem; font-size: .85rem; max-width: 420px;
+  border: 1px solid var(--gc-border, #e2dbc6); border-radius: 4px;
+  background: var(--gc-surface, #fffdf8); color: var(--gc-text, #1d3557);
+}
+.compare-run-stack { width: 150px; }
+
 /* ── Stack table ──────────────────────────────────────────────────────────── */
 .compare-stacks        { margin-bottom: 1.5rem; }
 .compare-stacks-actions { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
@@ -950,6 +1038,13 @@
   color: var(--gc-muted, #6d6554);
   margin-top: .15rem;
 }
+.compare-kpi-note {
+  font-size: .82rem;
+  color: var(--gc-muted, #6d6554);
+  margin: -.5rem 0 1.5rem;
+}
+.compare-kpi-note strong { color: var(--gc-accent, #1d3557); }
+.compare-kpi-note:empty { display: none; }
 
 /* ── Heatmap tables ───────────────────────────────────────────────────────── */
 .compare-heatmap-scroll { overflow-x: auto; margin-top: .5rem; }
