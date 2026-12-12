@@ -82,7 +82,7 @@ COLUMNS = [
     # two-bound headline (decision ledger 14.9): the lower bound, and the lines kept apart
     "use_evidence_present", "review_only", "other_agents",
     # seed-corpus metadata (joined from --global-corpus by full_name)
-    "ecosystem_type", "primary_language_detected", "size_stratum",
+    "ecosystem_type", "size_stratum",
 ]
 
 
@@ -103,7 +103,6 @@ def load_global_corpus(path: Path | None) -> dict[str, dict]:
                 continue
             out[fn] = {
                 "ecosystem_type": row.get("ecosystem_type") or "",
-                "primary_language_detected": row.get("primary_language") or "",
                 "size_stratum": row.get("size_stratum") or "",
             }
     return out
@@ -432,7 +431,6 @@ def main() -> int:
                 "review_only":               headline_cells(det)[1],
                 "other_agents":              headline_cells(det)[2],
                 "ecosystem_type":              seed.get("ecosystem_type", ""),
-                "primary_language_detected":   seed.get("primary_language_detected", ""),
                 "size_stratum":                seed.get("size_stratum", ""),
             })
             n += 1
