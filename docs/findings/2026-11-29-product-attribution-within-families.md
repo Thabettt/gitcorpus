@@ -1,5 +1,7 @@
 # Product attribution within families
 
+> **Status check (2026-12-03):** Since this note, the fix plan's pack `2026-12-01` was built and frozen on 2026-12-01 (rebuilding run 166 under it is still pending; see [`../trace-pack-2026-12-01.md`](../trace-pack-2026-12-01.md)). The proposed per-product breakdown inside families is not implemented. This is a dated record; for the current state see the [README](../../README.md).
+
 **Date:** 2026-11-29
 **Pack:** `2026-11-15`
 **Data:** run 166 (14,416 repos, 756,215 evidence rows, status `partial`; channels file, author, branch, label, bot, commit_trailer, pr_metadata, issue; `hidden_ref` off; last 100 commits/PRs/issues per repo)
@@ -463,6 +465,7 @@ below come from that trial.
    before or after. Using the hit's own flags removes the order dependence. This is a
    separate small commit, with a test, and it changes no numbers.
 5. **Freeze `2026-12-01`** once the gate passes. This needs the maintainer's go-ahead.
+   *Done: frozen 2026-12-01 04:43, and the stored pack matches `packs/2026-12-01.json`.*
 6. **Docs:**
    - `docs/trace-packs.md`: a new row, the corrections, and the first use of `deprecated`.
    - A new `docs/trace-pack-2026-12-01.md` page, with the decision and its sources.

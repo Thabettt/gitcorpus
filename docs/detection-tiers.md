@@ -4,6 +4,20 @@ The detector replicates the Robbes et al. heuristics (MSR 2026 companion + “Ag
 “Agentic Very Much?”). Every signal below is available at the tier named; a run never presents a
 shallow tier as a census, and every window is recorded in the run spec and shown in the UI.
 
+**Scope of the numbers.** The pattern counts below are those of the schema-v1 packs
+(`2026-10-14`, `2026-10-19`: 93 file, 79 author, 20 branch, 4 label patterns). The schema-v2
+packs carry more rules and more channels (`2026-12-01`: 150 file, 84 author, 81 committer,
+76 co-author, 24 branch, 4 label, plus PR/issue participant, hidden-ref, trailer and workflow
+rules); see [`trace-packs.md`](trace-packs.md). The windows are defaults: commits, PRs and issues
+are each adjustable from 1 to 1,000 per run.
+
+**Clone and hybrid methods.** Detection is no longer API-only. A local-clone run
+(`source: "git"`) reads the same file, author/committer, trailer, branch and PR-ref signals from
+a lean clone (`--depth` 1–5,000, default 100) at zero API cost, but records `label` and `issue`
+as skipped. A hybrid run adds a PR-metadata GraphQL query per repo, which restores PR bodies,
+PR authors, squash-merged head branches and `label`; only `issue` stays API-only. The clone tier
+below lists metrics that still need a clone *and* are not computed by any detection method yet.
+
 ## 1. API-only, full
 
 | Signal | Calls | Freshness |
@@ -27,11 +41,14 @@ shallow tier as a census, and every window is recorded in the run spec and shown
 | Commit ratio + adoption level (Experimental/Limited/Consistent/Pervasive) | windowed | the true full-history ratio |
 | Adoption date (`first_signal_at`) | windowed | first-ever adoption |
 
-## 3. Clone required
+## 3. Clone required (not computed yet)
 
 Per-file first-added dates, change counts, line counts; commit size metrics (added/deleted lines,
-files involved); diffstats; ground-truth content audit; full-history commit ratio and adoption date;
-conventional-commit task classification (feat/fix/docs/...).
+files involved); diffstats; ground-truth content audit; conventional-commit task classification
+(feat/fix/docs/...). A deeper clone (`clone.depth` up to 5,000) widens the commit window, and
+every run records `total_commits`, the inspected window, `history_coverage` and
+`history_complete`, so a full-history commit ratio is reported only when the window covers the
+whole default branch.
 
 ## 4. BigQuery required
 

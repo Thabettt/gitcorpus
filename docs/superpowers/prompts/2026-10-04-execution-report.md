@@ -1,5 +1,7 @@
 # Overnight Queue Execution Report — 2026-10-03/04
 
+> **Status check (2026-12-03):** Execution record from the 2026-10-03/04 overnight run. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > Executed from `docs/superpowers/prompts/2026-10-03-overnight-queue-prompt.md` on branch `main`.
 > No branch switch, no push, no amend; one commit per task plus fix-forward commits.
 

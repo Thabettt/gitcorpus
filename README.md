@@ -57,9 +57,9 @@ A one-off script can answer "show me some Rust repos." It cannot answer *"give m
 These five concepts recur everywhere, so here they are once, in plain words. No prior GitHub API knowledge is assumed.
 
 - **GitHub search** (`GET /search/repositories`, or the GraphQL `search` connection gitcorpus uses) — the front door. You send one text string (`q`) with filters inside it (e.g. `language:rust stars:>100`) and get back *thin* records: name, description, stars, language, dates, plus a `score`. It returns at most 100 per page and 1,000 per query, allows ~30 requests/minute per token on REST, silently treats typos as words, and excludes forks unless you ask (`fork:true` to include them, `fork:only` for forks alone). gitcorpus reaches it through GraphQL (points meter); the `since` scan and org/user enumeration use the core REST meter (5,000/hr) — no 1,000-result cap on those endpoints — so the 30/minute search endpoint is no longer used. Reference: [`findings/01-search-repos-parameters.md`](findings/01-search-repos-parameters.md).
-- **Hydration** (`GET /repos/{owner}/{repo}`) — asking for one repo's *full* current record: topics, license, exact counts, flags, dates, language bytes. Costs one call per repo from the separate 5,000/hour main meter — or, by default, one batched GraphQL request per 20 repos on the points meter. Unchanged repos can be re-fetched almost free via caching headers (ETag). **This is not cloning** — no files are downloaded.
+- **Hydration** (`GET /repos/{owner}/{repo}`) — asking for one repo's *full* current record: topics, license, exact counts, flags, dates, language bytes. Costs one call per repo from the separate 5,000/hour main meter — or, by default, one batched GraphQL request per 29 repos (configurable 1–50) on the points meter. Unchanged repos can be re-fetched almost free via caching headers (ETag). **This is not cloning** — no files are downloaded.
 - **Virtual filters** — the filters GitHub never built (`has_dockerfile`, `min_commits`, `owner_country`, …). gitcorpus computes them itself, per repo, after hydration, cheapest first.
-- **Enrichment** — extra detail fetched per repo beyond the full record: file trees, language byte breakdowns, releases, funding links, discussions. Each answer costs calls, so enrichment is spent only on repos that survived your filters.
+- **Enrichment** — extra detail fetched per repo beyond the full record: today that means file presence (file trees), owner location, commit counts, and primary-language bytes. Each answer costs calls, so enrichment is spent only on repos that survived your filters.
 - **Run bundle** — the saved artifact of one search: your filters, when it ran, what GitHub said, what survived, and the raw upstream responses behind it. It is how a second device replays your search and how a study proves what was measured.
 
 ## The journey, stage by stage
@@ -77,11 +77,11 @@ filters.json → Validate → Live search → Thin matches → Hydrate → Virtu
 
 **Stage 2 — Live search (thin matches arrive).** The validated `q` goes to GitHub's GraphQL search. A planner first probes `repositoryCount` in batches — up to 20 date windows per query, 1 point per query — and bisects every window over the cap until each shard is fetchable. Then a pool of `discovery_concurrency` workers (32 by default) fetches the shards, one GraphQL search connection per page of 100. Each match is thin; its `score` is discarded immediately, because that score is relevance *relative to that one query* and meaningless to store or sort by later. Two honest limits surface here: the 1,000-result cap is unchanged, so broad queries are narrowed by recursive `created:` bisection rather than forced; and `total_count` is approximate, so it is displayed as an estimate with an `incomplete` flag when a timeout cuts a page short.
 
-**Stage 3 — Hydration (thin → full, candidates only).** Each surviving match gets its full current record — batched by default (up to 20 aliased repos per GraphQL request, with per-repo REST fallback when one node fails). This is the most expensive stage per repo, so two economies apply: unchanged repos revalidate almost free (ETag → `304`, which GitHub documents as not counting against the primary limit), and nothing downstream starts for repos that will fail a later filter. A repo renamed since discovery is followed (`301`); a deleted or privatized one becomes a recorded tombstone, not a crash.
+**Stage 3 — Hydration (thin → full, candidates only).** Each surviving match gets its full current record — batched by default (29 aliased repos per GraphQL request unless you change the batch size, with per-repo REST fallback when one node fails). This is the most expensive stage per repo, so two economies apply: unchanged repos revalidate almost free (ETag → `304`, which GitHub documents as not counting against the primary limit), and nothing downstream starts for repos that will fail a later filter. A repo renamed since discovery is followed (`301`); a deleted or privatized one becomes a recorded tombstone, not a crash.
 
 **Stage 4 — Virtual filters (gitcorpus's own screening room).** Now the filters GitHub can't express run, cheapest first: counts already in the hydrated record (`min_stars`, `team_topic`, `min_language_bytes`/`max_language_bytes`), then commit counts (`min_commits`/`max_commits`), then file checks (`has_dockerfile` via one recursive file-tree call covering every path question — never one call per file), then `owner_country` via the geo pipeline. Failures drop with a recorded reason and are counted in the run metadata, so "47 repos matched search, 31 survived filters" is always explainable.
 
-**Stage 5 — Enrichment (detail only for survivors).** Only repos that pass every filter get enriched: language byte breakdowns, releases, funding links, discussions. The rules that keep this cheap: one file-tree call answers all path questions; GraphQL batches are used only where one query replaces three or more REST calls; identical files across repos are fetched once by content hash; package data comes from zero-token mirrors (ecosyste.ms, deps.dev) before any GitHub call is spent. Nothing is fetched for a display you won't show.
+**Stage 5 — Enrichment (detail only for survivors).** Stages 4 and 5 run as one cost-ordered pass in the code: each repo is checked against the cheapest remaining filter first, and a repo that fails stops spending calls. The rules that keep this cheap: one file-tree call answers all path questions, a GraphQL file-presence batch goes first, owner locations are fetched in GraphQL batches, and commit counts and language bytes reuse what hydration already returned. Nothing is fetched for a filter you didn't ask for. (The cost planner also reserves slots for funding, discussions, sponsors, CI, coverage, and LOC; none of those are wired to a fetcher yet, and `min_loc`/`max_loc` are flagged as unenforceable.)
 
 **Stage 6 — Geo resolve (free text → country, honestly).** Owner `location` is unstructured human text: `"🇩🇪 Berlin"`, `"Lagos"`, `"🌍 remote"`, often empty. The pipeline validates flag emojis, folds Latin accents without damaging other scripts, separates country names from subdivision and city evidence, and resolves exact city names through a curated table plus an offline GeoNames gazetteer. Country, city, subdivision, and trailing-code signals must agree; conflicting flags or multi-country profiles remain unmatched instead of selecting the first place. A geocoder and ccTLD/timezone hints are lower-confidence optional fallbacks. Every result stores `{country_iso, confidence, raw_location}` and the resolver version is persisted with cache and owner rows, so changed rules cannot reuse stale classifications. An honest unknown beats a confident wrong answer.
 
@@ -144,7 +144,7 @@ gitcorpus targets the intersection none of them covers: **live measurement at a 
 
 ### Hydration and enrichment
 
-- **Two hydration paths:** REST `GET /repos/{full_name}` with ETag/`If-None-Match`, and aliased GraphQL batches of up to 20 repos with automatic per-repo REST fallback — so one bad repo never poisons its neighbours. Batches run with bounded concurrency (capped at 20, from `limiter_max_concurrent`), and the same query carries language bytes and watcher counts, so no extra `/languages` call is spent.
+- **Two hydration paths:** REST `GET /repos/{full_name}` with ETag/`If-None-Match`, and aliased GraphQL batches (29 repos by default, `graphql_batch_size` 1–50) with automatic per-repo REST fallback — so one bad repo never poisons its neighbours. Batches run with bounded concurrency (`limiter_max_concurrent`, capped at 32 for hydration; the optional adaptive controller can tune the window), and the same query carries language bytes and watcher counts, so no extra `/languages` call is spent.
 - Commit counts come from GraphQL `defaultBranchRef.target.history.totalCount` or REST `Link: rel=last`.
 - File presence is answered by a GraphQL batch first, with the recursive Git Trees API as fallback — never N× `contents` loops. When a recursive tree is truncated and the path isn't found, the non-recursive root listing is merged in; if presence still can't be proven, the repo is skipped with a warning rather than silently filtered out.
 - Owner locations resolve through the offline gazetteer described in [Stage 6](#the-journey-stage-by-stage) and cache per location in `geo_cache`. The broad city fallback is supplied by `geonamescache` from [GeoNames](https://www.geonames.org/) data (CC BY 4.0); only exact city names are used, and conflicting city/country/region evidence is left unmatched.
@@ -167,7 +167,7 @@ All are validated locally with actionable hints; the table says where each is en
 
 ### The operator console
 
-Everything is server-rendered Jinja2 with vendored htmx and hand-rolled CSS — no Node, no CDN, no build step at runtime. The pages: dashboard, **Find** (the filter form, with download-as-JSON, upload-and-run, and save), **Searches** (run history, live status with phase, done/total, percent bar, ETA, and a ticking elapsed clock, full-width paginated results, Stop, resume, save-filter-to-library, replay, export, clone, compare-with), **Corpora** (freeze a finished search into a named snapshot), **Library** (saved filters you can run again), **System** (status, performance, limits), **Settings** (run caps), **Metrics** (SLOs), and **Health**. Keyboard navigation (`/`, `g h/f/r/l`, `j`/`k`, `Enter`, `?`, `Esc`), dark mode, and CSRF-protected forms come standard; page, sort, and page size always live in the URL, so any view is linkable.
+Everything is server-rendered Jinja2 with vendored htmx, a vendored Chart.js, and hand-rolled CSS — no Node and no build step at runtime. One exception: the **Compare stacks** page loads PapaParse and two Chart.js plugins from jsDelivr and a world map from unpkg, so it needs internet access. The navigation is grouped. **New search** opens **Find** (the filter form, with download-as-JSON, upload-and-run, and save). **Collect** holds **Searches** (run history, live status with phase, done/total, percent bar, ETA, and a ticking elapsed clock, full-width paginated results, Stop, resume, save-filter-to-library, replay, export, clone, compare-with), **Corpora** (freeze a finished search into a named snapshot), and **Library** (saved filters you can run, rename, or delete). **Study** holds **Detections** (coding-agent detection runs), **Analysis** (per-detection reports and chart dashboards), and **Compare stacks** (upload one exported CSV per language stack and compare adoption in the browser). **Help & settings** holds the **Guide** and **System** (status, performance, limits), which links to **Settings** (run caps) and **Metrics** (SLOs); `/health` is a JSON probe. Keyboard navigation (`g` then `h`/`n`/`s`/`c`/`l`/`d`/`a`, `j`/`k`, `Enter`, `?`, `Esc`), dark mode, and CSRF-protected forms come standard; page, sort, and page size always live in the URL, so any view is linkable.
 
 ### Reproducibility
 
@@ -182,7 +182,7 @@ Fetching never clones. If you want code on disk, the Clone control takes a count
 
 ### Guardrails
 
-Localhost binding by default, TrustedHost allowlist, Origin/CSRF middleware, and request body caps (1 MiB JSON, 10 MiB uploads). Tokens live only in the environment; logs record fingerprints, not secrets; filter-spec files explicitly reject token-like fields; and startup recovers orphaned runs instead of leaving them spinning.
+Localhost binding by default, TrustedHost allowlist, Origin/CSRF middleware, and request body caps (1 MiB JSON, 10 MiB filter uploads on `/find`; the repo-list import on `/detections/new` is uncapped). Tokens live only in the environment; logs record fingerprints, not secrets; filter-spec files explicitly reject token-like fields; and startup recovers orphaned runs instead of leaving them spinning.
 
 ## How it's built
 
@@ -192,13 +192,16 @@ Everything runs from the repo source with `PYTHONPATH=src` (implicit namespace p
 |---|---|
 | `src/lib/` | GitHub client (`httpx`), token loading/fingerprinting, retry orchestration, generic GraphQL batch engine, deadlines, audit records, query tokenizing/qualifier validation |
 | `src/discover/` | GraphQL search client (batched count probes, parallel page fetching), `since` cursor scan (quarantined runner), org/user enumeration, discovery pipeline (shard planning/execution, upserts, audit buffering) |
-| `src/limiter/` | Redis Lua token-window buckets and the throttle classifier |
+| `src/limiter/` | Redis Lua token-window buckets, the throttle classifier, secondary-limit tracking, and the opt-in adaptive concurrency controller |
 | `src/scheduler/` | `created:` shard planner, shard state machine + shard store |
 | `src/store/` | SQLAlchemy models, upserts/dedupe, rename history, lifecycle (tombstones), app settings |
 | `src/hydrate/` | REST repo hydration (ETag, redirects, commit counts), GraphQL repo adapter, batched refresh driver |
-| `src/enrich/` | Geo resolver + gazetteer, trees-first file presence, GraphQL file/owner adapters, cost planner, segment executor, repo cloner |
-| `src/serve/` | FastAPI app and middleware, run runner + background executor, filter-spec parsing/hashing, virtual params, console pages/templates/static, exports, clone registry, library, corpora, diff, quality, metrics, settings |
-| `migrations/` | Alembic revisions `0001`–`0019` (14 tables; later revisions add audit telemetry, adaptive/detection settings and evidence, then versioned geo resolution) |
+| `src/enrich/` | Geo resolver + gazetteer, geo-validation workflow, trees-first file presence, GraphQL file/owner adapters, cost planner, segment executor, repo cloner |
+| `src/detect/` | Coding-agent detection: trace-pack loader/builder (`python -m detect.packs`), API orchestrator and channel collectors, git/hybrid clone orchestrator, local repo walk, PR-metadata sidecar, structured-file predicates, AGENTS.md content attribution, four-account token pool, estimates |
+| `src/serve/` | FastAPI app and middleware, run runner + background executor, filter-spec parsing/hashing, virtual params, console pages/templates/static, exports, clone registry, library, corpora, diff, quality, metrics, settings, detection pages, analysis reports/dashboards, Compare stacks, Guide |
+| `migrations/` | Alembic revisions `0001`–`0027` (16 tables; later revisions add audit telemetry, adaptive/detection settings and evidence, versioned geo resolution, analysis snapshots, lifecycle trace-pack metadata, and detection checkpoints) |
+| `packs/` | Frozen trace-pack JSON files and the sources they were built from |
+| `scripts/` | Offline operator tools: trace-pack builders and gates, geo benchmark, run-country backfill, integrated-dataset builders, replay/equivalence verifiers |
 | `tests/` | `unit/`, `integration/`, `contract/`, `golden/`, `js/` suites |
 | `design/`, `findings/`, `docs/` | Research, frozen specs, plans, environment and legal runbooks (not runtime code) |
 
@@ -208,14 +211,14 @@ The stack, in one sentence: Python 3.12+ (PEP 695 syntax is used, so 3.12 is man
 
 Pacing is a first-class subsystem here, not a retry loop bolted on:
 
-- Four Redis token buckets — `search` (30/min; retained, but the shipped paths no longer use it), `core` (5,000/hr), `code_search` (10/min), `graphql` (5,000 pts/hr; one request costs `round(connections ÷ 100)` points, minimum 1, which is why batching 20 repos at once is far cheaper than 20 requests) — keyed by resource and token fingerprint.
+- Four Redis token buckets — `search` (30/min; retained, but the shipped paths no longer use it), `core` (5,000/hr), `code_search` (10/min), `graphql` (5,000 pts/hr; one request costs `round(connections ÷ 100)` points, minimum 1, which is why batching 29 repos at once is far cheaper than 29 requests) — keyed by resource and token fingerprint.
 - Response headers are authoritative. `X-RateLimit-*` values are reconciled into the buckets, and `remaining == 0` pauses only the exhausted bucket until its reset.
 - Every failure maps to exactly one action: `retry_after`, `wait_reset`, `backoff` (jittered and bounded by the run deadline), `shard` (the cap-`422`; the GraphQL planner keeps every shard under the cap, so discovery no longer provokes it), `fix` (a validation-`422`), or `fail_loud` (bad credentials). SSO partial results — a `200` that quietly withholds some orgs — degrade to per-repo fallback instead of aborting the run. No loop without a limit; no silent degradation. Credentialed requests refuse non-GitHub hosts, so a redirect can never leak a token.
 - Without Redis the runner falls back to `fakeredis` with a warning (`GITCORPUS_REDIS_STRICT=1` forbids that fallback). Unit tests are hermetic via `fakeredis[lua]`.
 
 ## Data model and run artifacts
 
-Fourteen PostgreSQL tables, across nineteen Alembic revisions:
+Sixteen PostgreSQL tables, across twenty-seven Alembic revisions:
 
 | Table | Purpose |
 |---|---|
@@ -225,21 +228,24 @@ Fourteen PostgreSQL tables, across nineteen Alembic revisions:
 | `geo_cache` | Normalized location + resolver version → country, confidence, hit count |
 | `shards` | Discovery shard state: kind, GraphQL query, `created:` ranges, state, totals, fetched, incomplete |
 | `audit_log` | One row per GitHub response: params, status, rate-limit headers, retry-after, Link, totals, token fingerprint, latency |
-| `runs` | One row per search: filter hash + spec, status (`queued/running/done/partial/failed/cancelled`, the last shown as "Stopped"), timestamps, counters, live progress columns (phase, done/total), error, bundle dir |
-| `run_items` | Frozen per-run result snapshot (repo id, stars, pushed, flags, geo, virtuals) |
+| `runs` | One row per search or detection: `kind` (`find`/`detect`), source run for detections, filter hash + spec, status (`queued/running/done/partial/failed/cancelled`, the last shown as "Stopped"), timestamps, counters, live progress columns (phase, done/total), result summary, error, bundle dir |
+| `run_items` | Frozen per-run result snapshot (repo id, stars, repo creation date, commit count, pushed, flags, geo, virtuals, detection rollup) |
+| `analysis_snapshots` | Versioned, cached analysis payload per finished detection run |
 | `saved_filters` | Named saved filter specs |
 | `app_settings` | Single-row run limits and toggles (editable at `/settings`, pinnable by env) |
 | `corpora` | Named frozen corpora referencing their source run |
 | `trace_packs` | Immutable, versioned detection patterns and agent/channel metadata |
 | `detection_evidence` | Per-repo, per-agent evidence emitted by detection runs |
 | `detection_repo_filters` | Compact per-run detection facets for fast agent/channel filtering |
+| `detection_checkpoints` | Per-repo resume state for git and hybrid detection runs |
 
-One run leaves three things on disk, in a directory named by its filter hash and run id:
+One run leaves these files on disk, in a directory named by its filter hash and run id:
 
 ```
 runs/<filter_hash>/<run_id>/
-├── bundle.json          # filter, ran_at, api_version, totals, items[], field_stats
-├── corpus.csv           # id,full_name,stargazers,pushed_at,archived,language,license_spdx,country_iso,geo_confidence
+├── bundle.json          # filter, ran_at, api_version, totals, items[], field_stats, timings
+├── corpus.csv           # id,full_name,stargazers,pushed_at,archived,language,license_spdx,country_iso,geo_confidence,country
+├── detections.csv       # detection runs only
 └── clone-progress.json  # written only while cloning
 clones/<filter_hash>/<run_id>/<owner__repo>/   # one dir per clone, with a done marker
 ```
@@ -256,7 +262,7 @@ clones/<filter_hash>/<run_id>/<owner__repo>/   # one dir per clone, with a done 
 | **PostgreSQL 17+** | The schema needs `citext`, `jsonb`, and arrays. `docker-compose.yml` provides 17. |
 | **Redis 7** | Strongly recommended. Without it the app degrades to `fakeredis` (fine for tests, not for real pacing). |
 | **GitHub token** | Required to crawl. A classic token or a fine-grained PAT with `metadata:read` over public repos is enough. Never commit it. |
-| **`git` CLI** | Optional — only for the clone feature. |
+| **`git` CLI** | Optional — needed for the clone feature and for `git` and `hybrid` detection runs. |
 | **Node.js 18+** | Optional — only for the JS unit tests (their pytest wrappers skip without it). |
 | **Docker** | Optional — only if you use the provided Compose services. |
 
@@ -265,7 +271,7 @@ clones/<filter_hash>/<run_id>/<owner__repo>/   # one dir per clone, with a done 
 ```bash
 git clone https://github.com/Thabettt/gitcorpus.git
 cd gitcorpus
-docker compose up -d          # PostgreSQL 17 on 5432, Redis 7 on 6379
+docker compose up -d          # PostgreSQL 17 on 5432 (and 5433, via docker-compose.override.yml), Redis 7 on 6379
 ```
 
 Create and activate a virtual environment:
@@ -347,15 +353,20 @@ The development environment ran from a non-elevated Windows shell, so it deliber
 
 Every command — creation, start/stop/status, password rotation, troubleshooting — is documented in [`docs/environment.md`](docs/environment.md). That document also records the deliberate deviation from Compose: `docker-compose.yml` stays in the repo for environments that do have Docker.
 
+Two shortcuts sit on top of that setup:
+
+- **`setup-windows.ps1`** is a one-shot, re-runnable installer. It installs Git and Python 3.12 with winget when missing, clones or fast-forwards the repo, creates `.venv`, provisions PostgreSQL 17 on port `5433` (a Docker container or a project-local cluster) and Redis 7 (Docker, WSL, or Memurai), stores the credentials as user environment variables, registers the `gitcorpus-postgres`/`gitcorpus-redis` logon tasks, applies the migrations, and starts the console. It keeps a copy at `%LOCALAPPDATA%\gitcorpus\gitcorpus.ps1` for `-Action start|stop|status`.
+- **`./start`, `./shutdown`, `./restart`** (bash, for Git Bash on Windows) start the services, apply migrations, and run the server detached with its PID and logs under `%LOCALAPPDATA%\gitcorpus\`; `./shutdown` stops it by PID file or by whatever listens on the port. `start.sh` is a simpler foreground launcher for a POSIX `.venv/bin` layout that loads `.env` and expects PostgreSQL on `5433`.
+
 ### Environment variables
 
 Everything is read from the environment only. Secrets are never stored in the repo or the database.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | — (required) | SQLAlchemy DSN, e.g. `postgresql+psycopg://user:pw@host:5432/gitcorpus`. The app refuses to start without it. |
+| `DATABASE_URL` | — (required) | SQLAlchemy DSN, e.g. `postgresql+psycopg://user:pw@host:5432/gitcorpus`. Without it every page and run that touches the database fails, and `/health` reports `database: false`. |
 | `GITHUB_TOKEN` | — (required to crawl) | Single GitHub token. Audit logs store only its SHA-256 fingerprint. |
-| `GITHUB_TOKENS` | — | Comma-separated token list; takes precedence over `GITHUB_TOKEN`. Single-token API detection uses the first entry; four-account mode requires exactly four entries. Other run types currently use the first token. |
+| `GITHUB_TOKENS` | — | Comma-separated token list; takes precedence over `GITHUB_TOKEN`. Single-token API detection uses the first entry; four-account mode requires exactly four entries; hybrid detection rotates its PR-metadata calls over every configured token. Searches and hydration use the first token. On Windows, `python -m serve` fills a missing `GITHUB_TOKEN`/`GITHUB_TOKENS` from the user's registry environment, so a terminal opened before `setx` still sees new tokens. |
 | `REDIS_URL` | fakeredis fallback | Redis DSN for limiter buckets and metrics. |
 | `GITCORPUS_REDIS_STRICT` | unset | `1` disables the fakeredis fallback; an unreachable Redis fails loudly. |
 | `GITCORPUS_HOST` / `GITCORPUS_PORT` | `127.0.0.1` / `8000` | Bind address for `python -m serve`. |
@@ -367,18 +378,23 @@ Everything is read from the environment only. Secrets are never stored in the re
 | `GITCORPUS_MAX_HYDRATE` | `200` | Hydration cap per run (must be ≤ candidates). |
 | `GITCORPUS_MAX_ENRICH` | `100` | Enrichment-check cap per run. |
 | `GITCORPUS_GRAPHQL_BATCH` | `true` | Toggle batched GraphQL (falls back to per-repo REST when off). |
-| `GITCORPUS_GRAPHQL_BATCH_SIZE` | `20` | Aliases per GraphQL request (1–50); env overrides are clamped into range at load. |
-| `GITCORPUS_MAX_CONCURRENT` | `10` | Max in-flight requests per endpoint/token. |
+| `GITCORPUS_GRAPHQL_BATCH_SIZE` | `29` | Aliases per GraphQL request (1–50); env overrides above 50 are clamped at load. |
+| `GITCORPUS_ADAPTIVE` | `false` | Turns on the adaptive concurrency controller for batched hydration (pins the `/settings` toggle). |
+| `GITCORPUS_MAX_CONCURRENT` | `10` | Max in-flight requests per endpoint/token (1–100; hydration uses at most 32). |
 | `GITCORPUS_DISCOVERY_CONCURRENCY` | `32` | Discovery worker pool size (1–64); one GraphQL search connection per page. |
 | `GITCORPUS_DETECT_CONCURRENCY` | `32` | Detection scan workers (1–64); git-source detection runs clone this many repos in parallel. Detection only — searches are unaffected. |
 | `GITCORPUS_DETECT_TOKEN_MODE` | `single` | API detection credentials: `single` uses the first configured token; `pool4` requires exactly four tokens from four distinct accounts. Can also be changed under System → Limits. |
 | `GITCORPUS_CLONES_ROOT` | `clones` | Clone root for detection scans. Point this at a non-synced disk (e.g. `D:\gitcrawl-clones`) so OneDrive/backup watchers do not churn the git objects. |
+| `GITCORPUS_GIT_BIN` | `git` on `PATH` | Explicit path to the `git` executable used by clone detection. |
+| `GITCORPUS_PR_GATE` | `32` | Max concurrent PR-refs fetches during git/hybrid detection. |
+| `GITCORPUS_CATFILE_OP_TIMEOUT_SECONDS` / `GITCORPUS_CATFILE_REPO_TIMEOUT_SECONDS` | `60` / `180` | Watchdogs for one `git cat-file` batch operation and for a whole repository walk during clone detection. |
+| `GITCORPUS_PHASE_METRICS` | unset | A directory; when set, git detection appends one JSON line of per-repo phase timings per scanned repo (diagnostics only). |
 | `GITCORPUS_WALK_VERIFY_PCT` | `0` | Percentage of order-dependent PR windows additionally verified against `git rev-list`; off by default, capped at 2 spawns per `walk_windows` call, and exhausted-before-depth walks are never sampled. Mismatches self-heal and disable the in-process path after 3. Gates/tests set `100`. |
 | `TEST_DATABASE_URL` | — | Test database; its name must end in `_test` (destructive-safe). Suites skip without it. |
 | `GITCORPUS_REQUIRE_TEST_DB` | unset | `1` turns a missing test database into a failure instead of a skip (used in CI). |
 | `UPDATE_GOLDEN` | unset | `1` regenerates the golden snapshots. |
 
-The default run caps are intentionally small — laptop-friendly, interactive. Raise them at **System → Limits** (`/settings`) for corpus builds — the **Set to corpus-build limits** button applies 1,000 shards; 100,000 candidates/hydrate/enrich; a 24 h deadline; batch 20; concurrency 10; discovery workers 32; detection workers 64 — or pin them from the environment; the settings page renders env-pinned fields as read-only.
+The default run caps are intentionally small — laptop-friendly, interactive. Raise them at **System → Limits** (`/settings`) for corpus builds — the **Set to corpus-build limits** button applies 1,000 shards; 100,000 candidates/hydrate/enrich; a 24 h deadline; batch 29; concurrency 32; discovery workers 32; detection workers 64; adaptive off — or pin them from the environment; the settings page renders env-pinned fields as read-only.
 
 ### Database migrations
 
@@ -386,9 +402,9 @@ The default run caps are intentionally small — laptop-friendly, interactive. R
 alembic upgrade head        # run from the repo root, with DATABASE_URL set
 ```
 
-One warning worth reading before you point this at a large database: migrations `0005`–`0007` rewrite constraints and indexes on live tables and take write-blocking locks. On a big database, run them in a maintenance window or convert them to `CONCURRENTLY` builds as described in [`docs/environment.md`](docs/environment.md#migration-locking). A downgrade of `0004` can also be lossy for rows with a `NULL` `repo_id`; see the migration's docstring.
+One warning worth reading before you point this at a large database: migrations `0005`–`0007` rewrite constraints and indexes on live tables and take write-blocking locks, and `0020`, `0022` and `0025` build indexes on `run_items` / `detection_evidence` without `CONCURRENTLY`. On a big database, run them in a maintenance window or convert them to `CONCURRENTLY` builds as described in [`docs/environment.md`](docs/environment.md#migration-locking). `0027` already builds its `detection_evidence` indexes `CONCURRENTLY` in an autocommit block. A downgrade of `0004` can also be lossy for rows with a `NULL` `repo_id`; see the migration's docstring.
 
-Migration `0019` versions geo-resolution results and clears only the mutable derived country/confidence fields on `owners`; stored raw locations and frozen `run_items` are preserved. New country-filtered searches re-resolve those locations locally, and `scripts/backfill_run_countries.py --run-id ID --freeze-only --repeat` can refresh a stored run without spending GitHub requests.
+Migration `0019` versions geo-resolution results and clears only the mutable derived country/confidence fields on `owners`; stored raw locations and frozen `run_items` are preserved. New country-filtered searches re-resolve those locations locally, and `scripts/backfill_run_countries.py --run-id ID --freeze-only` can refresh a stored detection run without spending GitHub requests (it drains every remaining owner by default; `--repeat` is a deprecated no-op).
 
 ## Using gitcorpus
 
@@ -472,11 +488,15 @@ Unknown parameters are rejected locally with a `400` and a hint — a typo like 
 | `/runs/{id}` | Run detail: live phase progress + ETA, Stop, counts, warnings, save-filter-to-library, export/replay/resume/clone, compare-with |
 | `/runs/{id}/results` | Full-width result table; page, sort, and page size live in the URL |
 | `/runs/{id}/diff?against={baseline_id}` | Compare with an earlier run (defaults to the previous same-filter run) |
-| `/runs/{id}/detect` | Detection options for a finished search — trace pack, agents, channels, top-N — with a live estimate; submitting starts a detect run |
-| `/runs/{id}/detect-estimate` | Calls/time estimate for the detection options form |
-| `/partials/runs/{id}/detect-status` | Live detect-run progress partial (polled while running) |
 | `/corpora`, `/corpora/{id}` | Frozen corpora and their contents |
-| `/detections` | Detection runs: source search, status, per-agent summary, filterable per-repo evidence, schema-specific exports |
+| `/detections` | Detection runs list, plus a button that deletes leftover `detect-*` clone folders |
+| `/detections/new` | Start a detection from a finished search or from an imported repo list (CSV/JSON upload) |
+| `/detections/from/{run_id}` | Detection options for a search — method (API, local clone, hybrid), fast mode, trace pack, agents, channels, top-N — with a live estimate; submitting starts a detect run |
+| `/detections/{run_id}` | Detection detail: live progress, per-agent summary, per-repo evidence filtered server-side, exports |
+| `/partials/detections/{run_id}/estimate`, `/partials/detections/{run_id}/status` | Live estimate and progress partials for the pages above |
+| `/analysis`, `/analysis/{run_id}`, `/analysis/{run_id}/dashboard` | Finished detections; per-run analysis report (agent share, country, size, stars, commits, language, wealth, robustness, coverage); chart dashboard |
+| `/compare` | Compare stacks: client-side comparison of uploaded per-stack CSVs |
+| `/guide` | In-app guide to the console |
 | `/filters` | Saved filter library (HTML for browsers, JSON for other clients) |
 | `/system` | Status / Performance / Limits overview |
 | `/settings` | Run limits for new runs (env-pinned fields read-only) |
@@ -491,16 +511,22 @@ Unknown parameters are rejected locally with a `400` and a hint — a typo like 
 | `POST` | `/vsearch/run` | Execute a filter spec, return the result body |
 | `GET` | `/vsearch/runs/{filter_hash}` | Replay the latest ready run for a filter hash |
 | `GET` | `/vsearch/runs/{filter_hash}/export` | Export by filter hash (`format=json\|csv`) |
-| `GET` | `/runs/{run_id}/export` | Run-scoped export (`format=json\|csv`, plus `detections` and `detections-json` for detect runs; unfinished detect runs answer `409`) |
+| `GET` | `/runs/{run_id}/export` | Run-scoped export (`format=json\|csv`, plus `detections`, `detections-json`, and `comparison` — the Compare stacks CSV — for detect runs; unfinished detect runs answer `409`) |
 | `GET` | `/api/runs/{run_id}/diff` | Compare a run with a baseline |
 | `POST` | `/runs/{run_id}/cancel` | Stop a queued/running run (cooperative; it becomes resumable `cancelled`) |
-| `POST` | `/runs/{run_id}/resume` | Resume a failed, partial, or stopped run (resets artifacts, re-fetches) |
+| `POST` | `/runs/{run_id}/resume` | Resume a failed, partial, or stopped run (searches reset and re-fetch; detections keep every repo that finished cleanly and rescan the rest) |
+| `POST` | `/runs/{run_id}/replay` | Re-run a search's filter as a new run |
+| `POST` | `/runs/{run_id}/corpus` | Freeze a finished run as a named corpus (`POST /corpora/{id}/delete` removes one) |
 | `POST` | `/runs/{run_id}/save-filter` | Save the run's filter into the library |
 | `GET` | `/runs/{run_id}/quality` | Per-run quality report |
 | `GET` | `/runs/{run_id}/clone-estimate` | Clone disk estimate preview |
 | `POST` / `DELETE` | `/runs/{run_id}/clone` | Start / cancel cloning the top-N |
-| `GET` | `/filters` | Saved filters (HTML or JSON) |
-| `POST` | `/filters/{id}/run` | Run a saved filter |
+| `GET` / `POST` | `/filters` | Saved filters (HTML or JSON) / save a filter |
+| `POST` | `/filters/{id}/run`, `/filters/{id}/rename`, `/filters/{id}/delete` | Run, rename, or delete a saved filter |
+| `GET` | `/api/trace-packs`, `/api/trace-packs/{version}` | Frozen trace-pack summaries and full pack metadata |
+| `GET` | `/api/detections/{run_id}/evidence` | Paged, filterable evidence rows for a detect run |
+| `POST` | `/analysis/{run_id}/country-backfill` | Resolve missing owner countries for a detect run's analysis |
+| `POST` | `/detections/flush` | Delete leftover `detect-*` clone folders not used by an active run |
 
 ### Cloning, the optional epilogue
 
@@ -514,7 +540,7 @@ Clones land in `clones/<filter_hash>/<run_id>/<owner__repo>/`, and completed dir
 
 ## Testing, linting, and type checking
 
-The suite collects **2,172 tests** across five suites. CI runs it on Ubuntu and Windows against real PostgreSQL and Redis (service containers on Linux, native services on Windows).
+The suite collects **2,437 Python tests** (1,248 unit, 471 integration, 714 contract, 4 golden) plus the Node-run JS helper tests. CI runs it on Ubuntu and Windows against real PostgreSQL and Redis (service containers on Linux, native services on Windows).
 
 ```bash
 pytest                                   # all suites; DB-backed suites skip without TEST_DATABASE_URL
@@ -565,9 +591,9 @@ The resolver is paired with a research-validation workflow rather than an accura
 
 **Built and wired** (verifiable in `src/` and in the test suite): GraphQL two-phase live discovery (batched count probes, parallel page fetching from a `discovery_concurrency` worker pool) with the 1,000-cap planner staying inside the filter's own `created:` window; immutable-id storage and lifecycle; per-bucket rate limiting with the failure classifier; REST + GraphQL hydration with bounded batch concurrency; cost-ordered virtual enrichment (`has_dockerfile`, `owner_country` + confidence, `min_commits`/`max_commits`, `min_language_bytes`/`max_language_bytes`); the operator console (find/runs/results/diff/corpora/library/system/settings/health); run controls (Stop/resume, save filter, live phase progress with ETA); filter-spec v1 with replay and hashes; bundles and CSV; quality reports; audit log; SLO metrics; and top-N cloning.
 
-**Coding-agent detection shipped.** A finished search or corpus offers **Detect agent use** (the nav's **Detections** page lists runs): choose an immutable trace pack, then the agents and channels **that pack** supports — packs are independent and the lists change with the selected pack ([`docs/trace-packs.md`](docs/trace-packs.md)). The schema-v1 packs `2026-10-14`/`2026-10-19` (the Robbes et al. heuristic set: 62 agents) support eight channels: file, author, branch, label, bot, commit trailer, PR metadata, issue. The `2026-11-14` schema-v2 pack offers 86 selectable families (78 active) and eight channels (adds opt-in targeted hidden refs; has no issue rules), carries verified legacy evidence, lifecycle validity, observed predecessor names, forge and participant roles, semantic/metric eligibility, provenance, and a separate rejection/noise ledger. Structured JSON/YAML/TOML/workflow predicates are fetched only for path-prefiltered candidates under byte and candidate caps. The per-repo evidence list is filtered **server-side across the whole run** by signal, family, channel, lifecycle, and evidence meaning. Exports unlock when the run finishes: **Export evidence** preserves family/rule/lifecycle/semantics/forge/role/provenance/current-history fields and metric eligibility alongside raw evidence; **Export repos** includes the lifecycle rollups plus language, lifetime commit count, observed history window, eligible commit denominator, total default-branch commits, history coverage, and full-history status required by the analysis charts. The same rich contract is available from `/api/detections/{run_id}/evidence`; pack metadata is exposed at `/api/trace-packs`. Depth remains windowed (last 100 commits and most recent 100 PRs/issues) and is never presented as a census; tier boundaries are in [`docs/detection-tiers.md`](docs/detection-tiers.md), and the implementation contract is in [`docs/lifecycle-trace-pack.md`](docs/lifecycle-trace-pack.md).
+**Coding-agent detection shipped.** A finished search or corpus offers **Detect agent use** (the nav's **Detections** page lists runs): choose an immutable trace pack, then the agents and channels **that pack** supports — packs are independent and the lists change with the selected pack ([`docs/trace-packs.md`](docs/trace-packs.md)). The schema-v1 packs `2026-10-14`/`2026-10-19` (the Robbes et al. heuristic set: 62 agents) support eight channels: file, author, branch, label, bot, commit trailer, PR metadata, issue. The schema-v2 packs define 108 families. `2026-11-14` offers 86 selectable families (78 active) and eight channels (adds opt-in targeted hidden refs; has no issue rules). `2026-11-15` adds every remaining paper heuristic plus participant rules (521 rules; 91 selectable families, including 4 adjacent tools and 1 watch family that are reported separately) and supports all nine channels. `2026-12-01` is `2026-11-15` with 40 rule corrections and a rule-consistency release gate. The v2 packs carry verified legacy evidence, lifecycle validity, observed predecessor names, forge and participant roles, semantic/metric eligibility, provenance, and a separate rejection/noise ledger. Structured JSON/YAML/TOML/workflow predicates are fetched only for path-prefiltered candidates under byte and candidate caps. A shared `AGENTS.md` is attributed to one agent from its contents (`content` evidence) only when the file addresses exactly one named agent. API detection also has an optional **fast mode** that skips reading broad workflow and compose files, roughly halving REST calls on v2 packs. The per-repo evidence list is filtered **server-side across the whole run** by signal, family, channel, lifecycle, and evidence meaning. Exports unlock when the run finishes: **Export for Compare stacks** writes the per-repo CSV the Compare stacks page reads; **Export evidence** preserves family/rule/lifecycle/semantics/forge/role/provenance/current-history fields and metric eligibility alongside raw evidence; **Export repos** includes the lifecycle rollups plus language, lifetime commit count, observed history window, eligible commit denominator, total default-branch commits, history coverage, and full-history status required by the analysis charts. The same rich contract is available from `/api/detections/{run_id}/evidence`; pack metadata is exposed at `/api/trace-packs`. Depth remains windowed (by default the last 100 commits and most recent 100 PRs/issues, each adjustable from 1 to 1,000; clone depth 1 to 5,000) and is never presented as a census. Finished detections feed the **Analysis** pages, which cache a versioned snapshot per run; tier boundaries are in [`docs/detection-tiers.md`](docs/detection-tiers.md), and the implementation contract is in [`docs/lifecycle-trace-pack.md`](docs/lifecycle-trace-pack.md).
 
-**Two selectable methods per run.** Detection runs over the GitHub API — the default, unchanged, rate-limited method above — or over a **local clone** (`source: "git"`): a lean clone (`--depth=N --filter=blob:none`), one PR-refs fetch, and local matching, with evidence rows, rollups, and summaries landing in the same tables. The options page presents both with their pros and cons and a size-based estimate for each — API calls/hours; clone MB/minutes for the selected top-N. Git mode uses zero API calls (no token needed), deletes clones after scanning by default (`clone.keep: true` retains them), and records `label`/`issue` as skipped channels — about an hour and about 4 GB for the 17.7k-repo corpus.
+**Three selectable methods per run.** Detection runs over the GitHub API — the default, rate-limited method above — over a **local clone** (`source: "git"`), or as **hybrid** (`source: "hybrid"`). Git mode makes a lean clone (`--depth=N --filter=blob:none`), one PR-refs fetch, and matches locally, with evidence rows, rollups, and summaries landing in the same tables. It uses zero API calls (no token needed), deletes clones after scanning by default (`clone.keep: true` retains them), and records `label`/`issue` as skipped channels — about an hour and about 4 GB for the 17.7k-repo corpus. Hybrid adds a PR-metadata sidecar to the git scan: about one GraphQL point per repo, rotated over every configured token, recovers PR descriptions, PR authors, squash-merged head branches, and `label`, and dates PR evidence; only `issue` stays API-only, and repeated API failures fall back to a plain git scan. Git and hybrid runs write per-repo checkpoints, so a resumed run rescans only unfinished repos. The options page presents each method with its pros and cons and a size-based estimate — API calls/hours; clone MB/minutes for the selected top-N.
 
 **Four-account API detection pool.** Set **System → Limits → API detection credentials** to **Four-account pool** (or `GITCORPUS_DETECT_TOKEN_MODE=pool4`) and provide exactly four owned/authorized tokens in `GITHUB_TOKENS`. API detection verifies that they resolve to four distinct accounts, creates one audited client and independent limiter identity per token, and paces repository starts against separate REST and GraphQL budgets with a 400-unit reserve. It starts at two active repositories per account, can ramp to three after clean responses, applies a pool-wide brake on secondary limits, and records per-fingerprint utilization in run telemetry. **Single token** mode uses the first available token even when more are configured. Searches and hydration remain single-token; the pool is detection-only.
 
@@ -577,9 +603,9 @@ The resolver is paired with a research-validation workflow rather than an accura
 - **`GET /repositories?since=` bulk enumeration**: the cursor scanner and its tests exist, but the pipeline runner is quarantined (not exposed through the console or API).
 - **Org/user enumeration** (`run_org_enum`): implemented and tested, not yet reachable from a route.
 - **Multi-segment enrichment parallelism**: the executor supports segments, but the runner currently always uses one.
-- **Mid-run checkpointing**: none — resume re-fetches from the start (upserts make that safe, only slower).
+- **Mid-run checkpointing for searches and API detections**: none — resume re-fetches from the start (upserts make that safe, only slower). Git and hybrid detections do checkpoint per repo.
 
-Intentional dead surfaces are tracked in [`tests/quarantine_manifest.txt`](tests/quarantine_manifest.txt) and enforced by tests, so unwired code cannot silently rot. Migrations `0010`–`0011` carry the run progress columns, `0012` adds `app_settings.discovery_concurrency`, and `0013` raises the batch-size cap to 50; `0014`–`0018` add audit/adaptive/detection support, and `0019` versions geo resolution.
+Intentional dead surfaces are tracked in [`tests/quarantine_manifest.txt`](tests/quarantine_manifest.txt) and enforced by tests, so unwired code cannot silently rot. Migrations `0010`–`0011` carry the run progress columns, `0012` adds `app_settings.discovery_concurrency`, and `0013` raises the batch-size cap to 50; `0014`–`0018` add audit/adaptive/detection support, `0019` versions geo resolution, `0020`–`0022` freeze analysis fields and add analysis snapshots and an evidence index, `0023` allows the `content` channel, `0024` adds the detection token mode, `0025` adds lifecycle trace-pack metadata, `0026` adds detection checkpoints, and `0027` adds the evidence facet indexes.
 
 **Known operational constraints**: migrations `0005`–`0007` take write-blocking locks; a run occupies the single executor for its whole duration; the default caps are small; the console has no auth (see above).
 
@@ -587,7 +613,7 @@ Intentional dead surfaces are tracked in [`tests/quarantine_manifest.txt`](tests
 
 - **Search** — one live discovery run. Shown as runs in the console; the noun for one measurement.
 - **Corpus** — a named, immutable snapshot of a finished search.
-- **Detection** — a run that scans a frozen search's items (a corpus) through GitHub's API or a local clone for coding-agent config and trace signals: eight channels, windowed depth, per-repo evidence with run-wide server-side filters and flat evidence/repo CSV exports. See [`docs/detection-tiers.md`](docs/detection-tiers.md).
+- **Detection** — a run that scans a frozen search's items (a corpus) through GitHub's API, a local clone, or both (hybrid) for coding-agent config and trace signals: up to nine channels depending on the trace pack, windowed depth, per-repo evidence with run-wide server-side filters and flat evidence/repo CSV exports. See [`docs/detection-tiers.md`](docs/detection-tiers.md).
 - **`ran_at`** — the UTC moment a search measured GitHub. Every bundle records it.
 - **Filter spec (v1)** — the JSON document that fully describes a search: `q`, `sort`, `order`, `virtual`, `page`, optional `frame`, optional `as_of`.
 - **Filter hash** — the SHA-256 of the canonical normalized spec; the identity of a search for replay and caching.
@@ -619,6 +645,10 @@ Intentional dead surfaces are tracked in [`tests/quarantine_manifest.txt`](tests
 | [`docs/development-log.md`](docs/development-log.md) | What was built, when, with which rulings and verification numbers |
 | [`docs/environment.md`](docs/environment.md) | Windows/local environment: services, credentials, commands, troubleshooting, console manual pass |
 | [`docs/legal-gates.md`](docs/legal-gates.md) | Compliance checklist for crawling, storing, and serving |
+| [`PRODUCT.md`](PRODUCT.md) | Who the console is for and the product principles behind it |
+| [`docs/trace-packs.md`](docs/trace-packs.md) | Every trace pack, its families, channels, and provenance; entry point to the pack docs |
+| [`docs/detection-tiers.md`](docs/detection-tiers.md), [`docs/lifecycle-trace-pack.md`](docs/lifecycle-trace-pack.md) | Detection depth tiers and the schema-v2 rule contract |
+| [`docs/findings/`](docs/findings/) | Dated measurement reports and agent-fingerprint research |
 | [`docs/geo-validation/README.md`](docs/geo-validation/README.md) | Blinded owner-country annotation, adjudication, statistical evaluation, release gates, and audit artifacts |
 | [`docs/superpowers/`](docs/superpowers/) | Design specs, implementation plans, and execution reports for the hardening phases |
 

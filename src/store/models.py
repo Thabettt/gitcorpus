@@ -428,8 +428,8 @@ class AppSettings(Base):
             name="app_settings_detect_concurrency",
         ),
         CheckConstraint(
-            "detect_token_mode IN ('single','pool4')",
-            name="app_settings_detect_token_mode",
+            "api_token_mode IN ('single','pool4')",
+            name="app_settings_api_token_mode",
         ),
     )
 
@@ -457,7 +457,7 @@ class AppSettings(Base):
     detect_concurrency: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("32")
     )
-    detect_token_mode: Mapped[str] = mapped_column(
+    api_token_mode: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'single'")
     )
     updated_at: Mapped[datetime] = mapped_column(

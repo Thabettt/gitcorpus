@@ -1,5 +1,7 @@
 # Fast, Zero-Loss Git Detection — Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-17 to 2026-10-19 (`src/detect/repo_walk.py`, `scripts/verify_walk_equivalence.py`). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make git-mode detection reach the fastest achievable speed with byte-identical evidence — eliminating the `tree:0` repair storm, the per-PR spawn storm, and all permanent repo-loss failure paths.

@@ -17,6 +17,7 @@ from discover.graphql_search import count_queries, iter_pages
 from discover.org_enum import iter_org_repos, iter_user_repos
 from discover.since_scan import iter_since_pages, save_checkpoint
 from lib import audit, cancellation, progress
+from lib.credentials import CredentialSource
 from lib.deadlines import DeadlineExceededError
 from lib.gh_client import PartialResultsError, RequestFailed, ThrottledError
 from lib.graphql_batch import MalformedResponse
@@ -35,7 +36,8 @@ _UPSERT_EVERY_ITEMS = 1000
 
 @dataclass(frozen=True)
 class Deps:
-    client: httpx.Client
+    # One fixed token's client, or a token pool lending one per request.
+    client: httpx.Client | CredentialSource
     engine: sqlalchemy.Engine
     redis: object | None = None
     limiter: BucketLimiter | None = None
@@ -76,7 +78,7 @@ def _audit_hook(deps: Deps) -> Callable[[httpx.Response, float], None]:
         record = audit.record_from_response(
             _request_params(response),
             response,
-            token_fp=deps.token_fp,
+            token_fp=audit.sender_fingerprint(response, deps.token_fp),
             latency_ms=latency_ms,
         )
         if deps.audit_buffer is not None:
@@ -125,7 +127,7 @@ def _graphql_audit_hook(
         record = audit.record_from_response(
             params,
             response,
-            token_fp=deps.token_fp,
+            token_fp=audit.sender_fingerprint(response, deps.token_fp),
             latency_ms=latency_ms,
             body=body,
             total_count=_graphql_total_count(body),

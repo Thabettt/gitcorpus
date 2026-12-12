@@ -493,7 +493,7 @@ def test_transport_errors_fail_loud_after_max_attempts():
 
     def handler(request):
         sends.append(1)
-        raise httpx.ConnectError("boom", request=request)
+        raise httpx.ReadError("boom", request=request)
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     with pytest.raises(httpx.TransportError):
@@ -934,3 +934,47 @@ def test_next_link_returns_the_rel_next_url():
 def test_request_failed_carries_status_and_message():
     error = RequestFailed(404, "Not Found")
     assert error.status == 404 and error.message == "Not Found" and str(error) == "404: Not Found"
+
+
+def test_connect_timeouts_get_a_longer_retry_budget_than_other_transport_errors():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] <= 5:
+            raise httpx.ConnectTimeout("timed out", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    sleeps: list[float] = []
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    response = request_with_retry(
+        client,
+        "GET",
+        "https://api.github.com/user",
+        max_attempts=3,
+        sleep=sleeps.append,
+        now=lambda: 1000.0,
+        jitter=lambda: 0.0,
+    )
+    assert response.status_code == 200
+    assert calls["n"] == 6
+    assert len(sleeps) == 5
+
+
+def test_connect_errors_still_give_up_eventually():
+    def handler(request):
+        raise httpx.ConnectError("unreachable", request=request)
+
+    sleeps: list[float] = []
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(httpx.ConnectError):
+        request_with_retry(
+            client,
+            "GET",
+            "https://api.github.com/user",
+            sleep=sleeps.append,
+            now=lambda: 1000.0,
+            jitter=lambda: 0.0,
+        )
+    assert len(sleeps) == 8
+    assert sum(sleeps) >= 180.0

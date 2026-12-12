@@ -379,8 +379,13 @@ def golden_app(alembic_config, alembic_engine, tmp_path_factory):
 def golden_observations(golden_app, alembic_engine):
     seed_corpus(alembic_engine)
     cases = enumerate_get_cases(golden_app)
-    with TestClient(golden_app, raise_server_exceptions=False) as client:
-        observations = [observe(client, case, path, headers) for case, path, headers in cases]
+    # The detection estimate renders the configured token count, so pin it:
+    # snapshots must not depend on the machine's real GITHUB_TOKEN(S).
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("GITHUB_TOKENS", "golden-1,golden-2,golden-3,golden-4")
+        env.delenv("GITHUB_TOKEN", raising=False)
+        with TestClient(golden_app, raise_server_exceptions=False) as client:
+            observations = [observe(client, case, path, headers) for case, path, headers in cases]
     if os.environ.get(UPDATE_ENV) == "1":
         write_snapshots(observations)
     return observations

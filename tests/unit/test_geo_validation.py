@@ -140,6 +140,8 @@ def test_build_population_aggregates_without_owner_identity():
         ("localhost", None),
         ("", None),
         (None, None),
+        ("公众号：Nas升级玩", None),
+        ("https://[broken", None),
     ],
 )
 def test_website_tld_only_retains_the_final_suffix(value, expected):

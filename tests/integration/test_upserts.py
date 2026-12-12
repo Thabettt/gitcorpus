@@ -688,3 +688,61 @@ def test_bootstrap_copy_matches_upsert_repos_for_the_same_input(clean: Engine, c
         sorted((row["repo_id"], row["full_name"]) for row in dump_history(clean))
         == bootstrap_history
     )
+
+
+def test_simultaneous_upserts_of_the_same_new_owners_all_succeed(clean: Engine):
+    # Discovery shards flush in parallel threads, and one owner can have repos in
+    # several shards. Their inserts of the same new owners must not collide on login.
+    import threading
+
+    owners = {20000 + n: (f"owner{2000 + n}", "User", None, None) for n in range(100)}
+    for _ in range(5):
+        with clean.begin() as connection:
+            connection.execute(text("TRUNCATE owners CASCADE"))
+        barrier = threading.Barrier(8)
+        errors: list[BaseException] = []
+
+        def flush(barrier: threading.Barrier = barrier, errors: list = errors) -> None:
+            try:
+                barrier.wait()
+                with clean.begin() as connection:
+                    upserts._upsert_owners(connection, owners, UpsertStats())
+            except BaseException as exc:  # noqa: BLE001 - the test reports any failure
+                errors.append(exc)
+
+        threads = [threading.Thread(target=flush) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        assert errors == []
+        with clean.connect() as connection:
+            assert connection.execute(text("SELECT count(*) FROM owners")).scalar() == 100
+
+
+def test_owner_upserts_wait_for_each_other(clean: Engine):
+    # The CI race (owners_login_key on parallel shard flushes) hits a timing window
+    # that is hard to force, so this pins the mechanism that closes it: a second
+    # owner upsert waits until the first transaction ends.
+    import threading
+    import time
+
+    first = clean.connect()
+    transaction = first.begin()
+    upserts._upsert_owners(first, {1: ("alice", "User", None, None)}, UpsertStats())
+    finished = threading.Event()
+
+    def second() -> None:
+        with clean.begin() as connection:
+            upserts._upsert_owners(connection, {2: ("bob", "User", None, None)}, UpsertStats())
+        finished.set()
+
+    thread = threading.Thread(target=second)
+    thread.start()
+    time.sleep(1.0)
+    waited = not finished.is_set()
+    transaction.commit()
+    first.close()
+    thread.join(timeout=30)
+    assert waited
+    assert finished.is_set()

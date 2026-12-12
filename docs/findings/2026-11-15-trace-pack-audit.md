@@ -1,5 +1,7 @@
 # Trace pack 2026-11-14: audit and the method for a defensible pack
 
+> **Status check (2026-12-03):** Since this audit, the v2 matcher it calls uncommitted is committed (`src/detect/structured.py`, `src/detect/attribution.py`), and its recommendations shipped as pack `2026-11-15`, corrected again in `2026-12-01`. This is a dated record; for the current state see the [README](../../README.md).
+
 **Date:** 2026-11-15
 **Audited:** `packs/2026-11-14.json` (schema v2: 108 families, 200 rules, 105 rejections) and the uncommitted v2 matcher in the main checkout (`src/detect/structured.py`, `src/detect/attribution.py`)
 **Baselines:** `packs/2026-10-14.json`, `packs/2026-10-19.json`, detect runs 101 (pack 2026-10-19, 14,480 repos with evidence), 158 and 159 (search 152)

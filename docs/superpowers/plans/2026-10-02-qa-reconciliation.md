@@ -1,5 +1,7 @@
 # Run Quality Reconciliation (QA) Implementation Plan
 
+> **Status check (2026-12-03):** Implemented (2026-10-02); the quality report is served at `/runs/{id}/quality`. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make every run's trustworthiness visible at a glance: a computed quality report (count parity, duplicates, missing fields, incompleteness, bundle consistency, field coverage) rendered as a panel on run detail and exposed as JSON.

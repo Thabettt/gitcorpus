@@ -1,5 +1,7 @@
 # Zero-Behavior Runtime Fixes Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the quality-hardening program (2026-10-02). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close the Phase 1a runtime findings from the quality-hardening spec — token leak, lazy singleton races, clone guard/registry, shard poison recovery, upsert input isolation, GraphQL partial surfacing, and GeoCache bind chunking — with zero observable change for normal use, plus one explicitly gated counter fix (E1).

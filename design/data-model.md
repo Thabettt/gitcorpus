@@ -1,10 +1,10 @@
 # Data Model
 
-**Date**: 2026-09-29 (updated 2026-10-07). Implements spec entities + `05` A3/A11 + efficiency review I5 + deep-research D10. Postgres 17+; Alembic migrations; partition by `id` range at scale.
+**Date**: 2026-09-29 (updated 2026-10-07; schema facts re-checked 2026-12-03). Implements spec entities + `05` A3/A11 + efficiency review I5 + deep-research D10. Postgres 17+; Alembic migrations; partition by `id` range at scale.
 
-**The one-paragraph version**: this is the schema of record. Everything is keyed on immutable GitHub IDs — never on names, because names change — with tombstones instead of deletes, ETags for cheap revalidation, and per-table vacuum/retention tuning so a large crawl stays healthy. Eleven tables are implemented today (migrations `0001`–`0011`): the core repo/owner/geo/shard/audit set, plus the console's runs/run_items/saved_filters, the single-row app_settings, and corpora. The last two revisions (`0010`, `0011`) added the `runs` live progress columns; no new tables. Two thesis tables (trace_packs, validation_samples) are designed here but not built — the thesis tracks are parked. Where this document and the migrations disagree, **the migrations are the authority**; this file explains the intent.
+**The one-paragraph version**: this is the schema of record. Everything is keyed on immutable GitHub IDs — never on names, because names change — with tombstones instead of deletes, ETags for cheap revalidation, and per-table vacuum/retention tuning so a large crawl stays healthy. Sixteen tables are implemented today (migrations `0001`–`0027`): the core repo/owner/geo/shard/audit set; the console's runs/run_items/saved_filters, the single-row app_settings, and corpora; the detection tables trace_packs, detection_evidence, detection_repo_filters and detection_checkpoints; and analysis_snapshots. One thesis table (validation_samples) is designed here but not built. Where this document and the migrations disagree, **the migrations are the authority**; this file explains the intent.
 
-> **Status note (2026-10-07)**: the DDL below matches the implemented migrations for the core tables (minor column drift is possible — check `migrations/versions/`). The console tables were amended by migration `0004` (see the note there), and later migrations added `app_settings` (`0008`), `corpora` (`0009`), and the `runs` progress columns (`0010`–`0011`).
+> **Status note (2026-12-03)**: the DDL below matches the implemented migrations for the core tables (check `migrations/versions/` for exact constraints). The console tables were amended by migration `0004` (see the note there). Later migrations added `app_settings` (`0008`), `corpora` (`0009`), the `runs` progress columns (`0010`–`0011`), the detection tables (`0016`, `0018`, `0026`), and `analysis_snapshots` (`0021`); see the tables further down.
 
 ## Conventions
 
@@ -12,8 +12,8 @@
 - Timestamps `timestamptz`. Counts `INTEGER` (widen to `BIGINT` if GitHub grows past 2B). JSONB for schemaless maps (`custom_properties`, SLO labels).
 - Tombstones, never hard deletes (`deleted_at`). ETag columns for conditional hydrate.
 - `repos` uses `fillfactor=80` (HOT-friendly: no-op upserts are gated in the app first — `ON CONFLICT ... WHERE` still writes WAL + takes locks); BRIN on `pushed_at` only if insert order correlates with it, else btree (PG16+ BRIN is HOT-safe).
-- Per-table autovacuum: `autovacuum_vacuum_scale_factor=0.02–0.05`, `autovacuum_vacuum_insert_scale_factor=0.02` on `repos`/`audit_log`; autovacuum OFF during initial load + `VACUUM ANALYZE` after.
-- Retention: `audit_log` monthly partitions via `pg_partman` + `pg_cron` (drop, never giant `DELETE`); staging tables per-batch `UNLOGGED` (visible cross-workers; TEMP is session-private) — never flip the main table (full rewrite + replica break).
+- Per-table autovacuum (set in `0001`): `autovacuum_vacuum_scale_factor=0.02`, `autovacuum_vacuum_insert_scale_factor=0.02` on `repos`/`audit_log`; autovacuum OFF during initial load + `VACUUM ANALYZE` after.
+- Retention (planned, not implemented): `audit_log` monthly partitions via `pg_partman` + `pg_cron` (drop, never giant `DELETE`); staging tables per-batch `UNLOGGED` (visible cross-workers; TEMP is session-private) — never flip the main table (full rewrite + replica break).
 
 ## Tables
 
@@ -85,7 +85,7 @@ CREATE TABLE owners (
   location_raw  TEXT,                        -- free-text, nullable
   country_iso   CHAR(2),                     -- resolver output, nullable
   geo_confidence TEXT,                       -- exact-iso/name/region/gazetteer-city/geocoder/weak; unmatched = NULL country
-  geo_version    TEXT,                       -- resolver rules/data version that produced the answer
+  geo_version    TEXT,                       -- 0019: resolver rules/data version that produced the answer
   company       TEXT, blog TEXT,
   etag          TEXT,
   synced_at     TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -99,8 +99,8 @@ CREATE TABLE geo_cache (
   normalized  TEXT PRIMARY KEY,              -- lowercased, emoji-split, trimmed
   country_iso CHAR(2),
   confidence  TEXT NOT NULL,
-  raw_sample  TEXT NOT NULL,
-  resolver_version TEXT NOT NULL DEFAULT 'legacy',
+  raw_sample  TEXT,                          -- nullable since 0002
+  resolver_version TEXT NOT NULL DEFAULT 'legacy',  -- 0019
   hits        INTEGER NOT NULL DEFAULT 1,
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -156,33 +156,29 @@ CREATE INDEX audit_run_idx ON audit_log (run_id);   -- 0014
 
 **Amendment (migration `0004`, ruling R55)**: `run_items.repo_id` became nullable with `ON DELETE SET NULL` and a surrogate `id` was added, so a run snapshot survives a repo purge; the unique `(run_id, repo_id)` is retained. The `0004` downgrade is lossy for rows with a `NULL` `repo_id` (documented in the migration).
 
-**Amendment (migrations `0010`–`0011`, run controls)**: `runs` gained `progress_phase`, `progress_done`, `progress_total`, `progress_updated_at` (`0010`) and `progress_started_at` (`0011`), written by a throttled reporter (1 s; phase changes immediate) while a run is live and cleared at terminal status and by orphan recovery. The status vocabulary gained `cancelled` (shown as "Stopped"), which — like `failed` and `partial` — remains resumable. `run_items.repo_id` and the snapshot shape are unchanged.
+**Amendment (migrations `0010`–`0011`, run controls)**: `runs` gained `progress_phase`, `progress_done`, `progress_total`, `progress_updated_at` (`0010`) and `progress_started_at` (`0011`), written by a throttled reporter (1 s; phase changes immediate) while a run is live and cleared at terminal status and by orphan recovery. The status vocabulary gained `cancelled` (shown as "Stopped"), which — like `failed` and `partial` — remains resumable.
+
+**Amendment (migration `0016`, detection runs)**: `runs` gained `kind` (`find` by default, `detect` for a detection run), `source_run_id` (self-FK to the search run a detection run reads from) and `result_summary` (JSONB); `run_items` gained `detection` (JSONB, the per-repo detection result).
+
+**Amendment (migration `0020`, analysis fields)**: `run_items` gained `repo_created_at` and `commit_count`, and an index for the analysis reads.
 
 ## Tables added after the first draft (implemented)
 
 | Table | Migration | Purpose |
 |---|---|---|
-| `app_settings` | `0008` (+ `0015`) | Single-row run limits and toggles (`max_shards`, `max_candidates`, `max_hydrate`, `max_enrich`, `request_deadline_seconds`, `graphql_batch`, `graphql_batch_size` 1–50, `limiter_max_concurrent` 1–100, `adaptive` on/off); editable at `/settings` (one-click corpus preset: 1,000 shards; 100,000 candidates/hydrate/enrich; 24 h deadline; batch 29; concurrency 32 — the settled operating point is batch 20 / concurrency 17–20, see `run-limits.md` §4), env-pinnable |
+| `app_settings` | `0008` (+ `0012`, `0013`, `0015`, `0017`, `0024`) | Single-row run limits and toggles (`max_shards`, `max_candidates`, `max_hydrate`, `max_enrich`, `request_deadline_seconds`, `graphql_batch`, `graphql_batch_size` 1–50, `limiter_max_concurrent` 1–100, `adaptive` on/off, `discovery_concurrency` 1–64, `detect_concurrency` 1–64, `detect_token_mode` `single`/`pool4`); editable at `/settings` (one-click corpus preset: 1,000 shards; 100,000 candidates/hydrate/enrich; 24 h deadline; batch 29; concurrency 32; discovery 32; detection 64), env-pinnable |
 | `corpora` | `0009` | Named frozen corpora: unique name, `source_run_id` FK → runs, note, `repo_count`, `frozen_at` |
+| `trace_packs` | `0016` (+ `0025`) | Frozen detection packs keyed by `version`: `authors`, `files`, `branches`, `labels`, `bots`, `generic_weights`, `exclusions` (JSONB), `frozen_at`; `0025` added `schema_version` (default 1) and `document` (the full schema-v2 pack JSON) |
+| `detection_evidence` | `0016` (+ `0023`, `0025`) | One row per matched signal: `run_id`, `repo_id`, `agent`, `channel`, `evidence` JSONB, `pack_version` FK → trace_packs, `detected_at`. `0023` allowed the `content` channel; `0025` added the lifecycle fields (`family_id`, `family_name`, `observed_as`, `variant`, `rule_id`, `rule_lifecycle`, `evidence_semantics`, `forge`, `role`, `confidence`, `provenance_ref`, `is_current`, `is_historical`, `metric_eligibility`, `explanatory_note`). Indexes from `0022`, `0025` and `0027` |
+| `detection_repo_filters` | `0018` | Compact facet table: one `(run_id, repo_id, agent, channel)` row per agent/channel pair a repo has evidence for, so the detection page's agent and channel filters avoid scanning `detection_evidence` |
+| `analysis_snapshots` | `0021` | One cached analysis per run: `schema_version`, `source_finished_at`, `generated_at`, `build_seconds`, `payload` JSONB |
+| `detection_checkpoints` | `0026` | Per-repo checkpoints for git and hybrid detection runs: `(run_id, repo_id)`, `clean`, `contribution` JSONB; a resume keeps repos that finished cleanly |
 
-## Planned tables (designed, not implemented — thesis tracks parked)
+## Planned tables (designed, not implemented)
 
-These are kept here as design intent. They do not exist in the database; the thesis tracks that would use them are deferred (see `tasks.md` Phase 6).
+`trace_packs`, first designed here, is now implemented (see the table above). `validation_samples` is kept as design intent; it does not exist in the database.
 
 ```sql
--- PLANNED (not implemented)
-CREATE TABLE trace_packs (
-  version     TEXT PRIMARY KEY,              -- e.g. 2026-10-01; frozen before runs
-  authors     JSONB NOT NULL,                -- [{pattern, agent}]
-  files       JSONB NOT NULL,
-  branches    JSONB NOT NULL,
-  labels      JSONB NOT NULL,
-  bots        JSONB NOT NULL DEFAULT '[]',
-  generic_weights JSONB NOT NULL DEFAULT '{}', -- e.g. AGENTS.md down-weighted
-  exclusions  JSONB NOT NULL DEFAULT '["CONVENTIONS.md"]',
-  frozen_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
 -- PLANNED (not implemented)
 CREATE TABLE validation_samples (
   id          BIGSERIAL PRIMARY KEY,
@@ -209,6 +205,6 @@ CREATE INDEX vsamp_repo_idx ON validation_samples (repo_id);
 - `repos(pushed_at)`, `repos(updated_at)`, `repos(stargazers DESC)`, `repos(owner_id)` (all `WHERE deleted_at IS NULL`); `GIN(topics)` post-bootstrap.
 - `owners(login)`, `geo_cache` PK lookup, `shards(state, tier)`, `audit_log(ts)`.
 
-## Implemented table set (11)
+## Implemented table set (16)
 
-`owners`, `repos`, `full_name_history`, `geo_cache`, `shards`, `audit_log`, `runs`, `run_items`, `saved_filters`, `app_settings`, `corpora` — asserted by `tests/integration/test_models_migrations.py`, which also exercises the downgrade chain.
+`owners`, `repos`, `full_name_history`, `geo_cache`, `shards`, `audit_log`, `runs`, `run_items`, `saved_filters`, `app_settings`, `corpora`, `trace_packs`, `detection_evidence`, `detection_repo_filters`, `analysis_snapshots`, `detection_checkpoints` — asserted by `tests/integration/test_models_migrations.py`, which also exercises the downgrade chain.

@@ -60,3 +60,27 @@ def test_classify_agents_md_does_not_match_zed_inside_specialized():
         "into specialized agents.\n"
     )
     assert classify_agents_md(text).agents == ()
+
+
+def test_classify_agents_md_redacts_addresses_in_cue_snippets():
+    # The cue window stops at the first "." and would cut the address to "jdoe@example".
+    result = classify_agents_md("You are Claude Code, maintained by jdoe@example.org.\n")
+    assert result.agents == ("Claude Code",)
+    snippet = result.signals[0].snippet
+    assert "jdoe" not in snippet
+    assert "@" not in snippet
+    assert "<email>" in snippet
+
+
+def test_classify_agents_md_redacts_addresses_in_title_snippets():
+    result = classify_agents_md("# Claude Code rules (owner: jane.doe@example.org)\n")
+    assert result.agents == ("Claude Code",)
+    snippet = result.signals[0].snippet
+    assert "jane.doe" not in snippet
+    assert "@" not in snippet
+    assert "<email>" in snippet
+
+
+def test_classify_agents_md_keeps_snippets_without_addresses_unchanged():
+    result = classify_agents_md("You are Claude Code. Follow these rules.\n")
+    assert [signal.snippet for signal in result.signals] == ["Claude Code"]

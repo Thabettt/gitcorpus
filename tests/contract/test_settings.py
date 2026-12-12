@@ -100,7 +100,7 @@ def valid_form(**overrides: str) -> dict[str, str]:
         "limiter_max_concurrent": "4",
         "discovery_concurrency": "32",
         "detect_concurrency": "32",
-        "detect_token_mode": "single",
+        "api_token_mode": "single",
     }
     data.update(overrides)
     return data
@@ -117,7 +117,7 @@ def test_settings_page_renders_current_values(clean, tmp_path, monkeypatch):
     assert 'name="adaptive"' in response.text
     assert "Discovery workers" in response.text
     assert "Detection workers" in response.text
-    assert 'name="detect_token_mode"' in response.text
+    assert 'name="api_token_mode"' in response.text
     assert "Single token" in response.text
     assert "Four-account pool" in response.text
     assert "1 token configured" in response.text
@@ -153,7 +153,7 @@ def test_settings_page_names_the_credential_source_and_count(clean, tmp_path, mo
 
 
 def test_pool4_with_only_single_token_explains_the_source(clean, tmp_path, monkeypatch):
-    update_run_settings(clean, {"detect_token_mode": "pool4"})
+    update_run_settings(clean, {"api_token_mode": "pool4"})
     monkeypatch.setenv("GITHUB_TOKEN", "super-secret-token-value")
     monkeypatch.delenv("GITHUB_TOKENS", raising=False)
     client = make_client(
@@ -169,7 +169,7 @@ def test_pool4_with_only_single_token_explains_the_source(clean, tmp_path, monke
 
 
 def test_environment_pinned_mode_explains_why_controls_are_disabled(clean, tmp_path, monkeypatch):
-    monkeypatch.setenv("GITCORPUS_DETECT_TOKEN_MODE", "pool4")
+    monkeypatch.setenv("GITCORPUS_API_TOKEN_MODE", "pool4")
     monkeypatch.setenv("GITHUB_TOKENS", "one,two,three,four")
     client = make_client(
         clean,
@@ -177,10 +177,10 @@ def test_environment_pinned_mode_explains_why_controls_are_disabled(clean, tmp_p
         runs_root=tmp_path,
     )
     body = client.get("/settings").text
-    assert "locked by <code>GITCORPUS_DETECT_TOKEN_MODE</code>" in body
+    assert "locked by <code>GITCORPUS_API_TOKEN_MODE</code>" in body
     assert "Remove that environment" in body
-    assert re.search(r'name="detect_token_mode" value="single"\s+\s*disabled', body)
-    assert re.search(r'name="detect_token_mode" value="pool4"\s+checked\s+disabled', body)
+    assert re.search(r'name="api_token_mode" value="single"\s+\s*disabled', body)
+    assert re.search(r'name="api_token_mode" value="pool4"\s+checked\s+disabled', body)
 
 
 def test_post_saves_values_and_redirects(clean, tmp_path, monkeypatch):
@@ -201,7 +201,7 @@ def test_post_saves_values_and_redirects(clean, tmp_path, monkeypatch):
     assert saved.limiter_max_concurrent == 4
     assert saved.discovery_concurrency == 48
     assert saved.detect_concurrency == 64
-    assert saved.detect_token_mode == "single"
+    assert saved.api_token_mode == "single"
 
 
 def test_four_account_mode_requires_exactly_four_configured_tokens(clean, tmp_path, monkeypatch):
@@ -209,13 +209,13 @@ def test_four_account_mode_requires_exactly_four_configured_tokens(clean, tmp_pa
     token = csrf_token(client)
     response = client.post(
         "/settings",
-        data=valid_form(detect_token_mode="pool4"),
+        data=valid_form(api_token_mode="pool4"),
         headers={"x-csrf-token": token},
     )
     assert response.status_code == 400
     assert "exactly four" in response.text
     assert "found 1" in response.text
-    assert load_run_settings(clean).detect_token_mode == "single"
+    assert load_run_settings(clean).api_token_mode == "single"
 
 
 def test_four_account_mode_saves_when_four_tokens_exist(clean, tmp_path, monkeypatch):
@@ -224,12 +224,12 @@ def test_four_account_mode_saves_when_four_tokens_exist(clean, tmp_path, monkeyp
     token = csrf_token(client)
     response = client.post(
         "/settings",
-        data=valid_form(detect_token_mode="pool4"),
+        data=valid_form(api_token_mode="pool4"),
         headers={"x-csrf-token": token},
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert load_run_settings(clean).detect_token_mode == "pool4"
+    assert load_run_settings(clean).api_token_mode == "pool4"
     body = client.get("/settings").text
     assert "4 tokens configured" in body
     assert "Ready · 4 of 4" in body
@@ -241,12 +241,12 @@ def test_single_mode_uses_first_token_even_when_four_are_configured(clean, tmp_p
     token = csrf_token(client)
     response = client.post(
         "/settings",
-        data=valid_form(detect_token_mode="single"),
+        data=valid_form(api_token_mode="single"),
         headers={"x-csrf-token": token},
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert load_run_settings(clean).detect_token_mode == "single"
+    assert load_run_settings(clean).api_token_mode == "single"
 
 
 def test_unchecked_adaptive_checkbox_saves_false(clean, tmp_path, monkeypatch):
@@ -355,8 +355,7 @@ def test_save_writes_an_audit_row(clean, tmp_path, monkeypatch):
     with clean.connect() as connection:
         params = connection.scalar(
             text(
-                "SELECT params FROM audit_log "
-                "WHERE token_fp = 'settings' ORDER BY id DESC LIMIT 1"
+                "SELECT params FROM audit_log WHERE token_fp = 'settings' ORDER BY id DESC LIMIT 1"
             )
         )
     assert params["app_settings"]["after"]["max_shards"] == 10
@@ -370,8 +369,7 @@ def test_record_settings_change_writes_before_and_after(clean):
     with clean.connect() as connection:
         params = connection.scalar(
             text(
-                "SELECT params FROM audit_log WHERE token_fp = 'settings' "
-                "ORDER BY id DESC LIMIT 1"
+                "SELECT params FROM audit_log WHERE token_fp = 'settings' ORDER BY id DESC LIMIT 1"
             )
         )
     assert params["app_settings"] == {
@@ -450,8 +448,7 @@ def test_set_to_corpus_build_limits_saves_the_profile(clean, tmp_path, monkeypat
     with clean.connect() as connection:
         params = connection.scalar(
             text(
-                "SELECT params FROM audit_log "
-                "WHERE token_fp = 'settings' ORDER BY id DESC LIMIT 1"
+                "SELECT params FROM audit_log WHERE token_fp = 'settings' ORDER BY id DESC LIMIT 1"
             )
         )
     assert params["app_settings"]["after"]["max_shards"] == 1_000
@@ -505,3 +502,35 @@ def test_reset_with_pinned_candidates_conflict_is_rejected(clean, tmp_path, monk
             text("SELECT count(*) FROM audit_log WHERE token_fp = 'settings'")
         )
     assert audits == 0
+
+
+def test_settings_page_heading_and_scope(clean, tmp_path):
+    client = make_client(clean, redis_ping=fakeredis.FakeRedis().ping, runs_root=tmp_path)
+    body = client.get("/settings").text
+    assert "<h2>GitHub tokens</h2>" in body
+    assert "applies to searches and detections" in body
+
+
+def test_deprecated_env_alias_is_named_on_settings_page(clean, tmp_path, monkeypatch):
+    monkeypatch.delenv("GITCORPUS_API_TOKEN_MODE", raising=False)
+    monkeypatch.setenv("GITCORPUS_DETECT_TOKEN_MODE", "pool4")
+    client = make_client(clean, redis_ping=fakeredis.FakeRedis().ping, runs_root=tmp_path)
+    body = client.get("/settings").text
+    assert "locked by <code>GITCORPUS_DETECT_TOKEN_MODE</code>" in body
+    assert "deprecated" in body
+
+
+def test_settings_page_offers_the_look_toggle(clean, tmp_path):
+    client = make_client(clean, redis_ping=fakeredis.FakeRedis().ping, runs_root=tmp_path)
+    body = client.get("/settings").text
+    assert 'id="ui-style-section"' in body
+    assert 'name="ui_style" value="refined"' in body
+    assert 'name="ui_style" value="classic"' in body
+    assert body.index('id="ui-style-section"') < body.index('<form'), "not submitted with limits"
+
+
+def test_every_page_applies_a_saved_look_before_drawing(clean, tmp_path):
+    client = make_client(clean, redis_ping=fakeredis.FakeRedis().ping, runs_root=tmp_path)
+    head = client.get("/settings").text.split("<body>", 1)[0]
+    assert 'localStorage.getItem("gc-style")' in head
+    assert 'setAttribute("data-style", "classic")' in head

@@ -1,5 +1,7 @@
 # gitcorpus vs. SEART GitHub Search
 
+> **Status check (2026-12-03):** Two gitcorpus facts below have moved. Agent detection is no longer deferred: detection runs (API, `git` and `hybrid` sources) match frozen trace packs and record per-repo evidence. And discovery now uses GraphQL search instead of the 30/min REST search, so the ~39,000-repo corpus that took 78 minutes in run #9 now runs in about 9–10 minutes (runs 29–30, 2026-10-11; see `run-limits.md` §4). This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-10-02 (gitcorpus capability notes updated 2026-10-07). Companion to `how-the-data-flows.md` and `corpus-building-efficient-engineering.md`. No prior knowledge assumed. SEART facts below were verified against its public site, repository, and published papers on 2026-10-02.
 
 **Purpose of this document**: explain, plainly, what SEART GitHub Search is, what gitcorpus is, where each one genuinely wins, and why gitcorpus is the better fit for this project's thesis work. It is written to be fair: SEART is a good, citable research platform, and there are jobs where it is clearly the better choice. The claim is not "gitcorpus beats SEART at everything" — it is "gitcorpus wins at the specific job we need done."

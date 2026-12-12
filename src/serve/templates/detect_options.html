@@ -159,13 +159,15 @@
         <p class="muted">Estimating…</p>
       </div>
     </section>
-    <div class="form-actions">
-      <button id="detect-start" class="button primary" type="submit">Start detection</button>
-      <a class="button" href="/runs/{{ source.id }}">Cancel</a>
+    <div class="detect-footer">
+      <div class="form-actions">
+        <button id="detect-start" class="button primary" type="submit">Start detection</button>
+        <a class="button" href="/runs/{{ source.id }}">Cancel</a>
+      </div>
+      <p class="muted">Starts a detect run on its own GitHub allowance. Progress, cancel, and resume work like any other run, and results land on the run’s detection page.</p>
     </div>
-    <p class="muted">Starts a detect run on its own GitHub allowance. Progress, cancel, and resume work like any other run, and results land on the run’s detection page.</p>
   </form>
-  <p class="muted">Depth is windowed: last 100 commits, most recent 100 PRs and issues — labelled as windowed, never presented as a census. Tier boundaries are documented in <code>docs/detection-tiers.md</code>. Detection is an undercount: agents that hide their traces are not visible.</p>
+  <p class="muted detect-caveat">Depth is windowed: last 100 commits, most recent 100 PRs and issues — labelled as windowed, never presented as a census. Tier boundaries are documented in <code>docs/detection-tiers.md</code>. Detection is an undercount: agents that hide their traces are not visible.</p>
   <p><a href="/detections">All detections</a></p>
 </section>
 <script>

@@ -1,5 +1,7 @@
 # The Three Detection Routes (API, scraping, git — measured and compared)
 
+> **Status check (2026-12-03):** Option 3 shipped as the `git` detection source; the API stays the default and gained a fast scan mode. The "Why not a hybrid" conclusion below was later revisited: a `hybrid` source now exists (git plus one PR-metadata GraphQL query per repo). This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-10-15. Companion to `detection-pipeline.md` (the local-clone method, specified stage by stage) and `how-the-data-flows.md`. Every number below was measured on the 17,757-repo Rust corpus (search run #41) in October 2026, or comes from GitHub's published budgets and rules. The short version of the same findings lives in the field report (thesis folder, `agent-detection-at-scale-explained.html` + its 4-page brief).
 
 ## The one-paragraph version

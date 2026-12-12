@@ -13,7 +13,9 @@ This document records every service, credential location, env var, and start/sto
 | Redis 7 (WSL2 Ubuntu service) | `redis://localhost:6379/0` | WSL `service redis-server` | logon task `gitcorpus-redis` | none (localhost only) |
 | GitHub API | `https://api.github.com` | app code (`httpx`) | — | User env `GITHUB_TOKEN` |
 
-All env vars are set at **User** level (`HKCU\Environment`), never committed to the repo. A running opencode process does **not** see env vars set after it started — restart opencode after any change.
+All env vars are set at **User** level (`HKCU\Environment`), never committed to the repo. A process that is already running (terminal, editor, opencode or Claude Code session) does **not** see env vars set after it started — restart it after any change. Exception: `python -m serve` re-reads a missing `GITHUB_TOKEN`/`GITHUB_TOKENS` from `HKCU\Environment` at startup, so the server picks up new tokens even from an old terminal.
+
+On a fresh machine, `setup-windows.ps1` (repo root) automates most of this document: it provisions PostgreSQL 17 on 5433 (Docker or a project-local cluster) and Redis (Docker, WSL or Memurai), writes the User env vars with a random DB password, registers the two logon tasks, applies migrations and starts the console. The rest of this page records how the original machine was set up by hand.
 
 ## Why a project-local PostgreSQL instead of the machine's PG service
 
@@ -129,6 +131,7 @@ Unregister-ScheduledTask -TaskName gitcorpus-redis -Confirm:$false
 | `TEST_DATABASE_URL` | `postgresql+psycopg://gitcorpus:<pw>@localhost:5433/gitcorpus_test` | DB integration tests (destructive-safe) |
 | `REDIS_URL` | `redis://localhost:6379/0` | limiter buckets at runtime |
 | `GITHUB_TOKEN` | OAuth token from the authenticated `gh` CLI keyring | live GitHub calls (fingerprint-only logging) |
+| `GITHUB_TOKENS` | optional comma-separated list; takes precedence over `GITHUB_TOKEN` | four-account API detection pool (exactly four tokens) and hybrid PR-metadata rotation |
 | `GITCORPUS_ADAPTIVE` | `1` force-enables the adaptive rate controller (normally toggled on `/settings`; default off) | hydration batching (`limiter/adaptive`) |
 
 **Set/update pattern** (no secret echoed):
@@ -174,7 +177,8 @@ so they do not apply to the Compose/macOS/Linux paths):
 
 ```bash
 ./start      # ensure Postgres + Redis, apply migrations, launch the server detached
-./restart    # stop the running server, then run the full start flow
+./shutdown   # stop the detached server (PID file, else whatever listens on the port)
+./restart    # ./shutdown, then the full start flow
 ```
 
 - The server runs detached; its PID lives in `%LOCALAPPDATA%\gitcorpus\serve.pid` and stdout/stderr go
@@ -182,7 +186,7 @@ so they do not apply to the Compose/macOS/Linux paths):
   and a `tail -f` command when it finishes.
 - `start` is idempotent: if the recorded PID is alive it prints the URL and exits 0. It fails early
   with a clear message when `DATABASE_URL`, `REDIS_URL`, or `GITHUB_TOKEN` are missing, when the venv
-  is absent, or when port 8000 is already taken.
+  is absent, or when the port (`GITCORPUS_PORT`, default 8000) is already taken.
 - Down services are started through the existing `gitcorpus-postgres` / `gitcorpus-redis` scheduled
   tasks (Redis includes the WSL keeper session) and then polled for up to 30 s.
 - `restart` stops only the app process; Postgres and Redis are checked but not bounced, because the
@@ -198,13 +202,18 @@ so they do not apply to the Compose/macOS/Linux paths):
 | `/runs/{id}/diff?against={baseline_id}` | Compare this search with an earlier one; baseline defaults to the previous same-filter run |
 | `/corpora` | Frozen corpora (`/corpora/{id}` detail): name, repos, frozen time, source search |
 | `/filters` | Saved filter library: browsers (Accept `text/html`) get the page, other clients get the JSON API |
+| `/detections` | Detection runs; `/detections/new` (from a search or an imported repo list), `/detections/from/{id}` (options: method, pack, agents, channels, top-N), `/detections/{id}` (detail and exports) |
+| `/analysis` | Finished detections; `/analysis/{id}` report and `/analysis/{id}/dashboard` charts |
+| `/compare` | Compare stacks: upload one exported CSV per language stack and compare adoption client-side |
+| `/guide` | In-app guide to the console |
+| `/metrics` | SLO dashboard (JSON at `/api/metrics`) |
 | `/system` | System: Status / Performance / Limits (the human face of `/health`; the header status dot links here) |
 | `/settings` | System → Limits: run caps, request deadline, batching, concurrency |
 | `/health` | DB/Redis/token-present booleans only |
 
 - **No JS**: every read path (dashboard, history, diff, library, run table) is server-rendered, and forms POST normally with the hidden CSRF field; keyboard shortcuts, htmx polling/fragments, and the clone modal are enhancements.
-- **No Node / no Tailwind at runtime**: styling is the hand-rolled `src/serve/static/app.css` (R46); `htmx.min.js` and `app.js` are vendored and committed — no CDN or build step.
-- **Keyboard**: `/` focuses quick search, `g h`/`g f`/`g r`/`g l` navigate, `j`/`k` select table rows, `Enter` opens the selected row, `?` toggles the shortcut help, `Esc` closes dialogs.
+- **No Node / no Tailwind at runtime**: styling is the hand-rolled `src/serve/static/app.css` (R46); `htmx.min.js`, `chart.umd.min.js` and the app scripts are vendored and committed — no build step. One exception needs internet: the Compare stacks page loads PapaParse and two Chart.js plugins from jsDelivr and a world map from unpkg.
+- **Keyboard**: `g` then `h` (home), `n` (new search), `s` (Searches), `c` (Corpora), `l` (Library), `d` (Detections), `a` (Analysis) navigate (`g f` and `g r` still work as aliases for `n` and `s`); `j`/`k` select table rows, `Enter` opens the selected row, `?` toggles the shortcut help, `Esc` closes dialogs.
 - **Redis keeper session (R34)**: keep the hidden `wsl.exe -u root -- sleep infinity` session alive so WSL2 localhost forwarding stays up; the `gitcorpus-redis` logon task starts Redis plus that keeper. If `/health` shows Redis down, run `wsl -u root -- service redis-server status` and reopen the keeper.
 
 ## Tests and gates
@@ -240,31 +249,34 @@ shows it read-only):
 | Adaptive pacing | `GITCORPUS_ADAPTIVE` | off | off |
 | Concurrency | `GITCORPUS_MAX_CONCURRENT` | 10 | 32 |
 | Discovery workers | `GITCORPUS_DISCOVERY_CONCURRENCY` | 32 | 32 |
+| Detection workers | `GITCORPUS_DETECT_CONCURRENCY` | 32 | 64 |
+| API detection credentials | `GITCORPUS_DETECT_TOKEN_MODE` | single | (unchanged) |
 
 These are the values the **Set to corpus-build limits** button applies; the ranges shown on the page are safety limits, and the preset sits well inside them. The derivation (and the multi-token scale-up) lives in `design/run-limits.md`.
 
 - `GITCORPUS_GRAPHQL_BATCH_SIZE` env overrides are clamped to 1..50 at settings load (a value above the API cap clamps to 50 instead of failing every run); the default stays 29 (the largest batch that still costs one GraphQL point).
 - `GITCORPUS_MAX_CONCURRENT` is the limiter's cap **and** the hydration driver: each new run snapshots `min(limiter_max_concurrent, 32)` as the GraphQL batch concurrency. The corpus preset is 32, raised from the profiled 10 (which ran ~2,800 repos/min live against ~300–400 sequential); the per-run point cost is unchanged, so watch for secondary-limit 403s — the classifier backoff already handles them. The 32-worker ceiling stays static; the adaptive toggle below makes the submission window dynamic inside it.
 - `GITCORPUS_DISCOVERY_CONCURRENCY` is the discovery pool size: each run plans shards with batched GraphQL count probes, then fetches pages with one GraphQL search connection per worker. Default and corpus value 32 — the measured operating point (`design/corpus-building-efficient-engineering.md` §9.4).
-- **Adaptive pacing** is the normal switch for the three-loop adaptive controller, a checkbox on the `/settings` page (System → Limits → Request pacing), default **off**; the corpus preset also sets it off. When a run starts with it on, the AIMD window starts at 20 (bounds 8-48), the batch guard starts at the configured batch size capped at 29 (bounds 10-29), the quota pacer paces to `(remaining - 400) / seconds-to-reset` with a burst of 4, and any 403/429/502/504/rate-limit signal pauses the pool. It emits `field_stats.graphql.hydration.adaptive` and `.deferred`. `GITCORPUS_ADAPTIVE=1` still force-enables it as an ops override (and pins the checkbox read-only, like the other env-pinned fields); the default stays off per the 2026-10-09 soak evidence (`docs/findings/2026-10-09-adaptive-soak.md`).
+- **Adaptive pacing** is the normal switch for the three-loop adaptive controller, a checkbox on the `/settings` page (System → Limits → Request pacing), default **off**; the corpus preset also sets it off. When a run starts with it on, the AIMD window starts at 20 (bounds 8-48, but never above the run's hydration concurrency, so at most 32), the batch guard starts at the configured batch size capped at 29 (bounds 10-29), the quota pacer paces to `(remaining - 400) / seconds-to-reset` with a burst of 4, and any 403/429/502/504/rate-limit signal pauses the pool. It emits `field_stats.graphql.hydration.adaptive` and `.deferred`. `GITCORPUS_ADAPTIVE=1` still force-enables it as an ops override (and pins the checkbox read-only, like the other env-pinned fields); the default stays off per the 2026-10-09 soak evidence (`docs/findings/2026-10-09-adaptive-soak.md`).
 
 **Secondary limits (2026-10-11).** When GitHub answers with a secondary-rate-limit 403/429 (`retry-after: 60`, no rate-limit headers — the scraping-flavored flag), the client now pauses the whole token bucket for the wait instead of just the one worker, and repeats escalate the pool pause: 60 → 120 → 240 → 480 seconds (capped, +0–30 s jitter) so workers wake desynchronized rather than in a synchronized re-knock wave. A batch pass (hydration or enrichment; discovery hits do not count) stops dispatching after 15 secondary hits: remaining queued repos are deferred, and the pass ends **partial and resumable** instead of accumulating more hits. If you see the scraping-flavored message, rest that token for **24 hours or more** — GitHub's secondary sensitivity escalates with repeated triggers and decays slowly.
 
 A corpus run occupies the single executor for its whole duration; within it, discovery fetches
 pages from the 32-worker pool before hydration begins. Run it overnight. The run page
 shows live phase/done/total/ETA counters (migrations 0010/0011), but those are display-only, not
-checkpoints — a resume still re-fetches from the start. A running search can be stopped (status
+checkpoints — a search resume still re-fetches from the start (git and hybrid detection runs are
+the exception: they checkpoint each finished repo, migration 0026). A running search can be stopped (status
 `cancelled`, shown as "Stopped") and resumed later; failed, partial, and cancelled runs are all
 resumable.
 
 ## Migrations
 
-Current head is **`0015`**: `0010` adds the nullable `runs.progress_*` live-progress columns, `0011` adds `progress_started_at` for the phase-relative ETA clock, `0012` adds `app_settings.discovery_concurrency` (default 32, checked 1–64), `0013` raises the `graphql_batch_size` check to 1–50, `0014` adds the three `audit_log` point-telemetry columns (`rl_used`, nullable `run_id`, nullable `phase`) plus the `audit_run_idx` index on `run_id`, and aligns `graphql_batch_size` to the new default 29 (server default plus a one-time `20 → 29` value update), and `0015` adds the `app_settings.adaptive` boolean (default false, no backfill) for the settings-page toggle. None of these rewrite a large table — the checks touch only the single-row `app_settings` — so the locking guidance below applies only to 0005–0007. Apply with `alembic upgrade head` from the repo root with `DATABASE_URL` set.
+Current head is **`0027`**: `0010` adds the nullable `runs.progress_*` live-progress columns, `0011` adds `progress_started_at` for the phase-relative ETA clock, `0012` adds `app_settings.discovery_concurrency` (default 32, checked 1–64), `0013` raises the `graphql_batch_size` check to 1–50, `0014` adds the three `audit_log` point-telemetry columns (`rl_used`, nullable `run_id`, nullable `phase`) plus the `audit_run_idx` index on `run_id`, and aligns `graphql_batch_size` to the new default 29 (server default plus a one-time `20 → 29` value update), `0015` adds the `app_settings.adaptive` boolean (default false, no backfill) for the settings-page toggle, `0016` adds detection runs (`runs.kind`/`source_run_id`, `trace_packs`, `detection_evidence`, `run_items.detection`), `0017` adds `app_settings.detect_concurrency`, `0018` adds `detection_repo_filters`, `0019` versions geo resolution (`geo_cache`/`owners` resolver version; clears derived owner country fields), `0020` freezes repo age and commit depth into `run_items`, `0021` adds `analysis_snapshots`, `0022` adds a partial index on `detection_evidence` for committed-file evidence, `0023` allows the `content` evidence channel, `0024` adds `app_settings.detect_token_mode`, `0025` adds lifecycle trace-pack and evidence metadata, `0026` adds `detection_checkpoints`, and `0027` adds `detection_evidence` facet indexes. Locking: `0020` (on `run_items`), `0022` and `0025` (on `detection_evidence`) build indexes with a plain `CREATE INDEX`, which blocks writes to that table for the build — on a large evidence table run them in a maintenance window. `0027` builds its indexes `CONCURRENTLY` in an autocommit block. `0016`/`0018` create their indexes together with new, empty tables. Apply with `alembic upgrade head` from the repo root with `DATABASE_URL` set.
 
 ### Migration locking
 
-Revisions 0005-0007 rewrite constraints/indexes on live tables and take write-blocking
-locks on them. On a large table, run these in a maintenance window rather than during
+Revisions 0005-0007 (and the plain index builds in 0020, 0022 and 0025) rewrite constraints/indexes on
+live tables and take write-blocking locks on them. On a large table, run these in a maintenance window rather than during
 active crawling. Suggested guards:
 
 ```sql
@@ -303,7 +315,7 @@ During provisioning, a combined setup command was killed by the tool's pipe hand
 - **`connection refused` on 5433** → cluster down: run the start command or `Start-ScheduledTask -TaskName gitcorpus-postgres`; check `%LOCALAPPDATA%\gitcorpus\pg.log`.
 - **`./start` times out waiting for PostgreSQL/Redis** → check the task state (`Get-ScheduledTask -TaskName gitcorpus-postgres`); `Queued` means it never ran — on battery that is the power-condition setting (see Auto-start at logon above). A machine reboot can also kill the cluster uncleanly; the next start does automatic recovery (`pg.log` shows "automatic recovery in progress"), which may take longer than the 30 s poll.
 - **Windows can't reach Redis** → `wsl -u root -- redis-cli ping` first (distro may be stopped); then the Python check. If localhost forwarding ever fails, use the WSL IP (`wsl hostname -I`) in `REDIS_URL` as a temporary fallback.
-- **Env vars "missing" in a shell** → that shell predates the change; restart opencode or read them from the registry as shown above.
+- **Env vars "missing" in a shell** → that shell predates the change; restart the terminal/agent session or read them from the registry as shown above.
 
 ## Console manual pass (run before demos)
 - [ ] `/`, `/find`, `/runs/{id}`, `/filters`, `/health` load without console errors
@@ -314,4 +326,4 @@ During provisioning, a combined setup command was killed by the tool's pipe hand
 ## After a crash
 1. Restart the app (`python -m serve`) — queued/running runs are marked `failed: orphaned` and their progress columns are cleared.
 2. Open the run and click **Resume** (or `POST /runs/{id}/resume` from the console) — resume accepts failed, partial, and cancelled runs.
-3. Resume re-fetches from the start; upserts make it safe. Detection runs clear their evidence first.
+3. A search resume re-fetches from the start; upserts make it safe. A detection resume keeps every repo that has a clean checkpoint (git and hybrid runs write them) and clears and rescans the rest; API detection runs have no checkpoints, so they rescan everything.

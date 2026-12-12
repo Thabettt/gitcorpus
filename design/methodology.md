@@ -1,6 +1,15 @@
 # Methodology: How gitcorpus Was Built, Measured, and Optimized — a Run-by-Run Journal
 
 **Date**: 2026-10-11 (first complete edition). **Status**: living document — expected to grow.
+
+> **Update (2026-12-03):** this journal has not been extended since 2026-10-11; it covers runs
+> 1–30 (Parts I–III). Later work — coding-agent detection (2026-10-14 onward), local-clone and
+> hybrid detection, trace packs `2026-11-14`/`2026-11-15`/`2026-12-01`, the analysis pages and
+> Compare stacks — is recorded in [`../docs/development-log.md`](../docs/development-log.md)
+> (appended through 2026-10-18), [`../docs/findings/`](../docs/findings/),
+> [`../docs/superpowers/plans/`](../docs/superpowers/plans/), [`../docs/trace-packs.md`](../docs/trace-packs.md)
+> and git history. Two facts in §0.3 have changed since: the repository is now on GitHub and CI
+> runs on pushes to `main` and on pull requests.
 **Companions**: `how-the-data-flows.md` (what the pipeline does), `corpus-building-efficient-engineering.md` (the meters and the math), `run-limits.md` (the operating dials), `runtime-audit-and-adaptive-control.md` (the audit + its §11 production log), `loc-dilemma.md`, `adoption-window.md`, and the frozen journal in `../docs/development-log.md`.
 
 **Purpose of this document.** Every optimization in this repository has a story: a measurement that provoked an idea, an implementation, a live run that tested it, and a verdict — right, wrong, or "right in direction, wrong in magnitude". Until now those stories were scattered across commit messages, plan files, findings notes, run bundles, the database, and two journals that stop at different dates. This document consolidates the whole record into one progressive narrative: **what was tried, where the idea came from, what invoked it, how it was implemented, how it was tested, whether the hypothesis held, and what the next improvement point was.** It is written to be verifiable: every number here can be traced to a commit, a run row, an audit row, a bundle file, or a named document — and where the data does not exist, that gap is stated instead of filled.

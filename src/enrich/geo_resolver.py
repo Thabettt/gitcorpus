@@ -1464,11 +1464,25 @@ def _code_hits(raw: str, *, contextual: bool) -> tuple[list[_PlaceHit], dict[str
     return hits, methods, unresolved_collision
 
 
+def blog_hostname(blog: str) -> str | None:
+    """Host of a profile ``blog`` field, or None when it is not a parseable URL.
+
+    The field is free text (account names, sentences, broken links), and
+    ``urlparse`` raises ``ValueError`` on some of it: a netloc that changes
+    under NFKC normalization (for example a full-width colon) or an unbalanced
+    ``[``. Such a value carries no host, so it is no signal rather than an error.
+    """
+    url = blog if "://" in blog else f"https://{blog}"
+    try:
+        return urlparse(url).hostname
+    except ValueError:
+        return None
+
+
 def _blog_iso(blog: str | None) -> str | None:
     if not isinstance(blog, str) or not blog.strip():
         return None
-    url = blog if "://" in blog else f"https://{blog}"
-    host = urlparse(url).hostname or ""
+    host = blog_hostname(blog) or ""
     if "." not in host:
         return None
     return _CC_TLDS.get(host.rsplit(".", 1)[-1].lower())

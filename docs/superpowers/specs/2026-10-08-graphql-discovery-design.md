@@ -1,5 +1,7 @@
 # GraphQL Discovery Engine — Design
 
+> **Status check (2026-12-03):** Still accurate as a description of the discovery engine; the batch size and concurrency defaults elsewhere have moved (batch 29, discovery workers 32). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Date**: 2026-10-08 · **Status**: accepted and implemented (2026-10-08; live default-build validation: 109.3 s, 39,007 ids, 0/192 incomplete) · **Supersedes**: the REST `count_total` + `ShardPlanner` + `iter_shard_pages` search path only (`since` scan and org/user enumeration are untouched)
 
 **Companion docs**: `design/corpus-building-efficient-engineering.md` §9.4 (the measurement), `design/run-limits.md` (limits derivation), `docs/environment.md` (settings), `docs/superpowers/specs/2026-10-02-graphql-batch-engine.md` (the batch engine this reuses)

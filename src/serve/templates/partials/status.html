@@ -1,30 +1,59 @@
+{%- macro num(value) -%}{{ '{:,}'.format(value) if value is number else value }}{%- endmacro -%}
 <div id="run-status" aria-live="polite" data-status="{{ run.status }}"{% if run.polling %} hx-get="/partials/runs/{{ run.id }}/status" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML"{% endif %}>
-  <div class="run-status-line">
+  <div class="run-status-line run-facts-row">
     <span id="run-status-pill" class="pill {{ run.status }}" data-status="{{ run.status }}">{{ status_label(run.status) }}</span>
-    <span id="run-observation" class="muted" data-finished-at="{{ run.finished_at }}">{% if run.finished_at != '—' %}observation time {{ run.finished_at }}{% else %}in progress{% endif %}</span>
-    <span id="run-total" class="muted" data-total="{{ run.total_count if run.total_count is not none else '' }}">total {{ run.total_count if run.total_count is not none else '—' }}</span>
+    <dl class="run-facts" id="run-clock-line" data-started-at="{{ run.started_at }}" data-finished-at="{{ run.finished_at }}">
+      <div>
+        <dt>Observed</dt>
+        <dd id="run-observation" data-finished-at="{{ run.finished_at }}">{% if run.finished_at != '—' %}{{ run.finished_at }}{% else %}in progress{% endif %}</dd>
+      </div>
+      <div>
+        <dt>Elapsed</dt>
+        <dd id="run-elapsed">{{ run.elapsed if run.elapsed else '—' }}</dd>
+      </div>
+    </dl>
     <span id="status-loading" class="htmx-indicator muted" role="status">Updating…</span>
+    {% if run.polling %}
+    <form id="abort-run" method="post" action="/runs/{{ run.id }}/cancel" onsubmit="return confirm('Stop this search? You can resume it later.');">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <button id="abort-run-button" class="button danger" type="submit">Stop search</button>
+    </form>
+    {% endif %}
   </div>
-  <div class="run-status-line" id="run-clock-line" data-started-at="{{ run.started_at }}" data-finished-at="{{ run.finished_at }}">
-    <span id="run-elapsed" class="muted">elapsed {{ run.elapsed if run.elapsed else '—' }}</span>
-    {% if run.progress %}
-    <span id="run-phase" class="muted">{{ run.progress.label }}…</span>
-    <span id="run-progress-numbers" class="muted" data-done="{{ run.progress.done }}" data-total="{{ run.progress.total if run.progress.total is not none else '' }}">{{ run.progress.done }}{% if run.progress.total %} / {{ run.progress.total }}{% endif %}</span>
+  {% if run.progress %}
+  <div class="run-progress">
+    <span id="run-phase" class="run-progress-phase">{{ run.progress.label }}…</span>
+    <span id="run-progress-numbers" class="run-progress-numbers" data-done="{{ run.progress.done }}" data-total="{{ run.progress.total if run.progress.total is not none else '' }}">{{ num(run.progress.done) }}{% if run.progress.total %} / {{ num(run.progress.total) }}{% endif %}</span>
     {% if run.progress.percent is not none %}
     <span class="progress-track" role="progressbar" aria-label="Run progress" aria-valuenow="{{ run.progress.percent }}" aria-valuemin="0" aria-valuemax="100"><span class="progress-fill" style="width: {{ run.progress.percent }}%"></span></span>
     {% endif %}
     <span id="run-eta" class="muted"{% if run.progress.eta_seconds is not none %} data-eta-seconds="{{ run.progress.eta_seconds }}"{% endif %}>{% if run.progress.eta %}est. {{ run.progress.eta }} left{% if run.progress.eta_provisional %} (provisional; can speed up){% endif %}{% else %}estimating…{% endif %}</span>
-    {% endif %}
   </div>
+  {% endif %}
   <h2>What happened</h2>
-  <div id="run-explained-counts" class="run-counts">
+  <div id="run-explained-counts" class="run-tally">
     {% for key, count in counts.items() %}
-    <div class="count" data-count="{{ key }}">
-      <span class="count-value">{{ count.label }} <strong>{{ count.value }}</strong></span>
+    <div class="tally-cell" data-count="{{ key }}">
+      <span class="tally-label">{{ count.label }}</span>
+      <strong class="tally-value">{{ num(count.value) }}</strong>
       <span class="count-explain muted">{{ count.explain }}</span>
     </div>
     {% endfor %}
   </div>
+  {% if token_pool %}
+  <h2 class="run-subhead">Tokens</h2>
+  <div id="run-token-pool" class="run-tally token-tally">
+    {% for account in token_pool.accounts %}
+    {%- set left = account.get('graphql_remaining') -%}{%- set cooling = account.get('cooldown_seconds') or 0 -%}{%- set limits = account.get('secondary_hits') or 0 -%}{%- set errors5xx = account.get('transient_hits') or 0 -%}
+    <div class="tally-cell token-cell{% if account.get('disabled') %} is-down{% elif cooling %} is-cooling{% endif %}">
+      <span class="tally-label">Token {{ loop.index }} <span class="token-state">{% if account.get('disabled') %}disabled{% elif cooling %}cooling {{ cooling|round|int }}s{% else %}ok{% endif %}</span></span>
+      <strong class="tally-value">{{ num(left) if left is not none else '—' }}</strong>
+      <span class="token-meter{% if left is not none and left <= 400 %} low{% endif %}" aria-hidden="true"><span style="width: {{ ([[((left or 0) / 50.0)|round(0, 'floor'), 0]|max, 100]|min) if left is not none else 0 }}%"></span></span>
+      <span class="count-explain muted">GraphQL points left · {{ num(account.get('dispatches') or 0) }} requests · {{ account.get('active') or 0 }}/{{ account.get('active_limit') or 0 }} in flight{% if limits %} · {{ limits }} limit{{ 's' if limits != 1 }}{% endif %}{% if errors5xx %} · {{ errors5xx }} 5xx{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if run.flags %}
   <div id="run-flags" class="flags">
     <ul>
@@ -34,21 +63,15 @@
     </ul>
   </div>
   {% endif %}
-  {% if run.polling %}
-  <form id="abort-run" method="post" action="/runs/{{ run.id }}/cancel" onsubmit="return confirm('Stop this search? You can resume it later.');">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}">
-    <button id="abort-run-button" class="button danger" type="submit">Stop search</button>
-  </form>
-  {% endif %}
-  <details id="run-technical-details">
-    <summary>Technical details</summary>
+  <details id="run-technical-details" class="run-disclosure">
+    <summary>Raw counters</summary>
     <div id="run-counts" class="run-counts">
-      <span class="count" data-count="fetched">Found <strong>{{ run.fetched }}</strong></span>
-      <span class="count" data-count="inserted">Saved <strong>{{ run.inserted }}</strong></span>
-      <span class="count" data-count="updated">Saved <strong>{{ run.updated }}</strong></span>
-      <span class="count" data-count="unchanged">Unchanged <strong>{{ run.unchanged }}</strong></span>
-      <span class="count" data-count="skipped">Unavailable <strong>{{ run.skipped }}</strong></span>
-      <span class="count" data-count="incomplete">Incomplete <strong>{{ run.incomplete_shards }}</strong></span>
+      <span class="count" data-count="fetched">Found <strong>{{ num(run.fetched) }}</strong></span>
+      <span class="count" data-count="inserted">Saved <strong>{{ num(run.inserted) }}</strong></span>
+      <span class="count" data-count="updated">Saved <strong>{{ num(run.updated) }}</strong></span>
+      <span class="count" data-count="unchanged">Unchanged <strong>{{ num(run.unchanged) }}</strong></span>
+      <span class="count" data-count="skipped">Unavailable <strong>{{ num(run.skipped) }}</strong></span>
+      <span class="count" data-count="incomplete">Incomplete <strong>{{ num(run.incomplete_shards) }}</strong></span>
     </div>
   </details>
   <script>
@@ -78,7 +101,7 @@
     function tick() {
       var now = endMs || Date.now();
       var seconds = Math.max(0, (now - startMs) / 1000);
-      if (el) el.textContent = "elapsed " + fmt(seconds);
+      if (el) el.textContent = fmt(seconds);
     }
     tick();
     if (!endMs) window.__gcRunClock = setInterval(tick, 1000);

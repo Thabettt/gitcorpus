@@ -1,5 +1,7 @@
 # Transport and Pipeline Efficiency Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-10. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Remove avoidable serialization, parsing, and database round trips from the network hot paths: pin the shared httpx pool, reuse the audit hook's parsed JSON, buffer discovery upserts per worker, and move audit INSERTs onto a bounded writer thread.

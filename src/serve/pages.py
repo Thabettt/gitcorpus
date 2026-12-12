@@ -22,6 +22,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.engine import Engine
 from starlette.concurrency import run_in_threadpool
 
+from detect.token_pool import FIXED_API_TOKEN_COUNT
 from enrich.cloner import CloneMode, parse_mode
 from lib.gh_client import API_VERSION, load_tokens
 from serve.diff import diff_runs
@@ -46,6 +47,7 @@ from serve.runs import (
     start_clone,
 )
 from store.models import Repo, RunItem, Runs
+from store.settings import load_run_settings
 
 CSRF_COOKIE = "gc_csrf"
 CSRF_HEADER = "x-csrf-token"
@@ -522,14 +524,18 @@ def _run_flags(row, virtual: dict) -> list[dict]:
             {"kind": "incomplete", "label": "stopped by the user; resume this search to continue"}
         )
     if row["status"] == "partial" or row["incomplete_shards"]:
-        steps = row["incomplete_shards"] or 1
-        flags.append(
-            {
-                "kind": "incomplete",
-                "label": f"incomplete: {steps} step(s) of finding repos did not finish; "
-                "some results may be missing",
-            }
-        )
+        summary = row["result_summary"] if "result_summary" in row else None
+        recorded = (summary or {}).get("warnings") or []
+        if recorded:
+            flags.extend({"kind": "incomplete", "label": str(text)} for text in recorded)
+        else:
+            flags.append(
+                {
+                    "kind": "incomplete",
+                    "label": "incomplete: this search hit a problem but did not record which "
+                    "(searches before 7 Dec 2026 kept no reason); some results may be missing",
+                }
+            )
     total = row["total_count"]
     if (
         row["status"] not in NON_TERMINAL_STATUSES
@@ -680,6 +686,26 @@ def _dockerfile_count(engine: Engine, run_id: int) -> int:
             {"run_id": run_id},
         )
     return int(count or 0)
+
+
+def _run_token_pool(row) -> dict | None:
+    """The four-token pool's per-account stats, when the search ran on it."""
+    summary = row["result_summary"] if "result_summary" in row else None
+    pool = (summary or {}).get("token_pool") or {}
+    return pool if pool.get("mode") == "pool4" and pool.get("accounts") else None
+
+
+def _run_tokens(row) -> dict[str, object]:
+    """Which token mode a search ran on, from its recorded pool stats."""
+    summary = row["result_summary"] if "result_summary" in row else None
+    pool = (summary or {}).get("token_pool") or {}
+    if pool.get("mode") != "pool4":
+        return {"label": "single", "fingerprints": []}
+    accounts = pool.get("accounts") or []
+    return {
+        "label": "four-account pool",
+        "fingerprints": [str(account.get("fingerprint")) for account in accounts],
+    }
 
 
 def _run_counts(engine: Engine, row) -> dict[str, dict]:
@@ -930,10 +956,17 @@ def register_pages(
         sentence: str = "",
     ) -> HTMLResponse:
         state = replace(form_state(values), errors=tuple(errors), hints=tuple(hints))
+        token_mode = load_run_settings(engine_factory()).api_token_mode
         return templates.TemplateResponse(
             request,
             "filters.html",
-            {"state": state, "csrf_token": request.state.csrf_token, "spec_sentence": sentence},
+            {
+                "state": state,
+                "csrf_token": request.state.csrf_token,
+                "spec_sentence": sentence,
+                "token_mode": token_mode,
+                "pool4_ready": len(load_tokens()) == FIXED_API_TOKEN_COUNT,
+            },
             status_code=status_code,
         )
 
@@ -1203,6 +1236,8 @@ def register_pages(
                 "run_id": run_id,
                 "sentence": _spec_sentence(row["filter_spec"]),
                 "counts": _run_counts(engine, row),
+                "tokens": _run_tokens(row),
+                "token_pool": _run_token_pool(row),
                 "compare_candidates": _previous_same_hash_runs(engine, row),
                 "preview_page_size": PREVIEW_PAGE_SIZE,
                 "clone_root": clone_root,
@@ -1249,6 +1284,7 @@ def register_pages(
             {
                 "run": summary,
                 "counts": _run_counts(engine, row),
+                "token_pool": _run_token_pool(row),
                 "csrf_token": request.state.csrf_token,
             },
         )

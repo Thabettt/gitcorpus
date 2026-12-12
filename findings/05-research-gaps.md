@@ -162,3 +162,16 @@ Probe-confirmed against the live API on 2026-10-06/07, alongside the gitcorpus i
 | A11 (logging/observability) | Partially closed: run progress, phase, ETA, and warning surfaces landed (f55dc26, dc9cc67); full per-request audit spec and SLO dashboards remain. |
 | A12 (reproducibility rot) | Ongoing by design — every fact now carries a date; re-verify quarterly. |
 | B (planner/coordinator/testing) | Partially closed: planner robustness landed (defer/retry once, circuit breaker after 3 deferrals, deadline handling, resumable deliveries — d04bc34) and golden tests cover disk-dependent snapshots. Token coordinator, persisted shard state machine, and the golden-org `id`-set coverage harness remain. |
+
+### F3. Status in the code (checked 2026-12-03)
+
+This updates F2 against today's code; F1 and F2 stay as the 2026-10-07 record.
+
+| Gap | Status today |
+|---|---|
+| A1 (`since` enumeration) | The cursor scanner (`src/discover/since_scan.py`) and its tests exist, but its runner `run_since_scan` is quarantined (`tests/quarantine_manifest.txt`) and not reachable from the console or API. |
+| A2 (org/user enumeration) | `run_org_enum` is implemented and tested but not reachable from a route. |
+| A3 (PK/dedupe/lifecycle) | Implemented: upsert on the immutable `id`, `full_name_history`, tombstones via `deleted_at`, redirect follow. The tombstone purge (`purge_tombstones`) exists but is quarantined, so no purge runs. |
+| A9 (incremental feeds) | Not implemented, by design: the product is live-only, so there is no polling between runs. Discovery uses GitHub's GraphQL `search` connection (since 2026-10-08), not REST search. |
+| A10 (legal/ops gates) | Written down as a checklist in `../docs/legal-gates.md`. |
+| A11 (logging/observability) | Implemented: one `audit_log` row per request with run and phase point attribution (migration `0014`), and an SLO dashboard at `/metrics` (`/api/metrics`). |

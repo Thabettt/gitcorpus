@@ -151,7 +151,7 @@ EXPECTED_COLUMNS: dict[str, dict[str, bool]] = {
         "limiter_max_concurrent": False,
         "discovery_concurrency": False,
         "detect_concurrency": False,
-        "detect_token_mode": False,
+        "api_token_mode": False,
         "updated_at": False,
     },
     "corpora": {
@@ -380,7 +380,7 @@ def test_server_defaults(migrated: Engine):
         ("corpora", "frozen_at"): "now()",
         ("app_settings", "discovery_concurrency"): "32",
         ("app_settings", "detect_concurrency"): "32",
-        ("app_settings", "detect_token_mode"): "single",
+        ("app_settings", "api_token_mode"): "single",
         ("app_settings", "graphql_batch_size"): "29",
         ("app_settings", "adaptive"): "false",
         ("trace_packs", "schema_version"): "1",
@@ -427,19 +427,17 @@ def test_detect_concurrency_check_constraint(migrated: Engine):
                 )
 
 
-def test_detect_token_mode_check_constraint(migrated: Engine):
+def test_api_token_mode_check_constraint(migrated: Engine):
     with migrated.begin() as connection:
         connection.execute(
             text("INSERT INTO app_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
         )
-        connection.execute(
-            text("UPDATE app_settings SET detect_token_mode = 'single' WHERE id = 1")
-        )
-        connection.execute(text("UPDATE app_settings SET detect_token_mode = 'pool4' WHERE id = 1"))
+        connection.execute(text("UPDATE app_settings SET api_token_mode = 'single' WHERE id = 1"))
+        connection.execute(text("UPDATE app_settings SET api_token_mode = 'pool4' WHERE id = 1"))
     with pytest.raises(IntegrityError):
         with migrated.begin() as connection:
             connection.execute(
-                text("UPDATE app_settings SET detect_token_mode = 'round-robin' WHERE id = 1")
+                text("UPDATE app_settings SET api_token_mode = 'round-robin' WHERE id = 1")
             )
 
 
@@ -694,3 +692,18 @@ def test_lifecycle_evidence_round_trips_without_reinterpreting_old_rows(migrated
     assert row["metric_eligibility"] == {"current_commit_ratio": False}
     assert row["explanatory_note"] == "checkpoint evidence"
     assert legacy == (None, None, None)
+
+
+def test_migration_0028_keeps_stored_mode(alembic_config, alembic_engine: Engine):
+    command.upgrade(alembic_config, "head")
+    command.downgrade(alembic_config, "0027")
+    with alembic_engine.begin() as connection:
+        connection.execute(text("INSERT INTO app_settings (id) VALUES (1) ON CONFLICT DO NOTHING"))
+        connection.execute(text("UPDATE app_settings SET detect_token_mode = 'pool4' WHERE id = 1"))
+    command.upgrade(alembic_config, "0028")
+    with alembic_engine.connect() as connection:
+        assert connection.scalar(text("SELECT api_token_mode FROM app_settings")) == "pool4"
+    command.downgrade(alembic_config, "0027")
+    with alembic_engine.connect() as connection:
+        assert connection.scalar(text("SELECT detect_token_mode FROM app_settings")) == "pool4"
+    command.upgrade(alembic_config, "head")

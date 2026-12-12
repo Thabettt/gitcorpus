@@ -1,5 +1,7 @@
 # How Detection Works (read this before building the git-first scan)
 
+> **Status check (2026-12-03):** The git-first scan specified here is built and ships as the `git` detection source. Since then a `hybrid` source was added (git plus one PR-metadata GraphQL query per repo, which restores PR bodies, PR authors, squash-merged head branches and `label`; only `issue` stays API-only), and git and hybrid runs now write per-repo checkpoints to `detection_checkpoints` (migration `0026`). This is a dated record and describes the code as it was then; for the current state see the [README](../README.md).
+
 **Date**: 2026-10-15. Companion to `how-the-data-flows.md`, `detection-options.md`, and `docs/detection-tiers.md`. No prior git-internals knowledge assumed — every concept is introduced where it's first used.
 
 **The document set** (read together — the process, the route choice, the pipeline that feeds it, and what is knowable at each tier):

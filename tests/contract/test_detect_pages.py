@@ -8,7 +8,7 @@ import re
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from serve.app import create_app
 from serve.detect import (
@@ -401,6 +401,29 @@ def test_detection_evidence_api_is_lifecycle_aware_and_old_run_compatible(clean)
         == 0
     )
     assert client.get("/api/detections/999999/evidence").status_code == 404
+
+
+def test_detection_evidence_api_serializes_detected_at_in_utc(clean):
+    source = seed_find_run(clean)
+    seed_pack(clean)
+    detect_id = seed_detect_run_with_evidence(
+        clean,
+        source,
+        [{"repo": 1, "agent": "Claude Code", "channel": "file", "evidence": {"path": "CLAUDE.md"}}],
+    )
+    with clean.begin() as connection:
+        connection.execute(
+            text("UPDATE detection_evidence SET detected_at = :at WHERE run_id = :run"),
+            {"at": "2026-01-02T00:00:03Z", "run": detect_id},
+        )
+    # A non-UTC session must not leak its offset into the API payload.
+    tokyo = create_engine(clean.url, connect_args={"options": "-c timezone=Asia/Tokyo"})
+    try:
+        response = make_client(tokyo).get(f"/api/detections/{detect_id}/evidence")
+    finally:
+        tokyo.dispose()
+    assert response.status_code == 200
+    assert response.json()["items"][0]["detected_at"] == "2026-01-02T00:00:03Z"
 
 
 def test_find_run_page_wires_detect_button_and_badge(clean):
@@ -965,7 +988,7 @@ def test_detect_export_forms_offer_csv_and_json(clean):
     assert '<input type="hidden" name="format" value="comparison">' in text
     assert 'name="stack"' in text
     assert 'id="detection-export-comparison">Export for Compare stacks</button>' in text
-    assert '<a href="/compare">Compare stacks</a> tab' in text
+    assert 'id="detection-open-comparison">Open in Compare stacks</button>' in text
     assert 'id="detection-export-evidence-format"' in text
     assert '<option value="detections">CSV — one row per evidence item</option>' in text
     assert '<option value="detections-json">JSON — one object per evidence item</option>' in text
@@ -1652,3 +1675,138 @@ def test_slow_detection_page_query_fails_fast_with_503(clean, monkeypatch):
     api = client.get(f"/detections/{detect_id}", headers={"accept": "application/json"})
     assert api.status_code == 503
     assert api.json() == {"error": "database_timeout"}
+
+
+def test_comparison_export_writes_the_integrated_dataset(clean):
+    from serve.countries import country_name, income_group
+    from serve.runs import INTEGRATED_CSV_HEADER
+
+    source = seed_find_run(clean)
+    seed_pack(clean)
+    rows = [
+        {"repo": 1, "agent": "Claude Code", "channel": "file", "evidence": {"path": "CLAUDE.md"}},
+        {
+            "repo": 1,
+            "agent": "Claude Code",
+            "channel": "commit_trailer",
+            "evidence": {"commit": "a1", "trailer": "Co-Authored-By"},
+        },
+        {
+            "repo": 1,
+            "agent": "Claude Code",
+            "channel": "commit_trailer",
+            "evidence": {"commit": "b2", "trailer": "Co-Authored-By"},
+        },
+        {"repo": 1, "agent": "Codex", "channel": "pr_metadata", "evidence": {"pr": 7}},
+        {"repo": 2, "agent": "Generic", "channel": "file", "evidence": {"path": "AGENTS.md"}},
+    ]
+    detect_id = seed_detect_run_with_evidence(clean, source, rows)
+    adopter = {
+        "agents": ["Claude", "Codex"],
+        "currently_configured": ["Claude"],
+        "current_activity": ["Claude"],
+        "historical_activity": ["Claude", "Aider"],
+        "review_participation": ["Codex"],
+        "legacy_markers": ["Aider"],
+        "generic_markers": [],
+        "adoption_level": "consistent",
+        "commit_ratio": 0.3,
+        "authored_commits": 3,
+        "first_signal_at": "2026-01-02T00:00:00Z",
+        "history_coverage": 0.5,
+        "history_complete": True,
+    }
+    marker_only = {"agents": [], "generic_markers": ["AGENTS.md"], "adoption_level": "none"}
+    with clean.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE detection_evidence SET family_name = CASE agent"
+                " WHEN 'Claude Code' THEN 'Claude' WHEN 'Codex' THEN 'Codex' ELSE 'Generic' END,"
+                " evidence_semantics = CASE channel WHEN 'file' THEN 'configuration'"
+                " ELSE 'authorship' END WHERE run_id = :run"
+            ),
+            {"run": detect_id},
+        )
+        connection.execute(
+            text(
+                "UPDATE run_items SET detection = CAST(:doc AS jsonb),"
+                " repo_created_at = '2024-01-01T00:00:00Z', commit_count = 10,"
+                " pushed_at = now() - interval '10 days', language = 'Rust',"
+                " license_spdx = 'MIT', country_iso = 'DE', geo_confidence = 'high'"
+                " WHERE run_id = :run AND repo_id = 1"
+            ),
+            {"run": detect_id, "doc": json.dumps(adopter)},
+        )
+        connection.execute(
+            text(
+                "UPDATE run_items SET detection = CAST(:doc AS jsonb), language = 'Go'"
+                " WHERE run_id = :run AND repo_id = 2"
+            ),
+            {"run": detect_id, "doc": json.dumps(marker_only)},
+        )
+    client = make_client(clean)
+
+    response = client.get(f"/runs/{detect_id}/export?format=comparison&stack=Rust")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "-comparison.csv" in response.headers["content-disposition"]
+    assert response.content[:3] == b"\xef\xbb\xbf"
+    reader = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+    assert reader.fieldnames == INTEGRATED_CSV_HEADER
+    by_name = {row["full_name"]: row for row in reader}
+    assert list(by_name) == ["octo/one", "octo/r2"]  # stars desc
+
+    one = by_name["octo/one"]
+    assert one["owner_login"] == "octo"
+    assert one["stack"] == "Rust"
+    assert one["primary_language"] == "Rust"
+    assert one["commits"] == "10"
+    assert one["authored_commits"] == "3"
+    assert one["country"] == country_name("DE")
+    assert one["country_iso"] == "DE"
+    assert one["income_group"] == (income_group("DE") or "")
+    assert one["agentic_present"] == "true"
+    assert one["commit_adoption"] == "agentic"
+    assert one["adoption_level"] == "consistent"
+    assert one["agents_md_only"] == "false"
+    assert one["current_agents"] == "Claude"
+    assert one["configured_agents"] == "Claude"
+    assert one["primary_agent"] == "Claude"  # most rows among named families
+    assert one["channels_fired"] == "commit_trailer|file|pr_metadata"  # sorted
+    assert one["channels_count"] == "3"
+    assert one["evidence_count"] == "4"
+    assert one["evidence_semantics"] == "authorship|configuration"
+    assert one["has_file_evidence"] == "true"
+    assert one["has_commit_trailer_evidence"] == "true"
+    assert one["has_branch_evidence"] == "false"
+    assert one["has_agents_md"] == "false"
+    assert one["review_participation_count"] == "1"
+    assert one["legacy_markers_count"] == "1"
+    assert one["historical_only_count"] == "1"  # Aider: historical, not current
+    assert json.loads(one["authored_commits_by_agent"]) == {"Claude": 2}
+    assert one["first_signal_month"] == "2026-01"
+    assert one["age_at_adoption_days"] == "732"
+    assert int(one["days_since_push"]) in (9, 10)
+    assert one["is_active_last_90d"] == "1"
+    assert one["history_coverage"] == "0.5"
+    assert one["history_complete"] == "true"
+    assert one["is_archived"] == "false"
+    assert one["license_spdx"] == "MIT"
+
+    marker = by_name["octo/r2"]
+    assert marker["agentic_present"] == "false"
+    assert marker["commit_adoption"] == "none"
+    assert marker["agents_md_marker"] == "true"
+    assert marker["agents_md_only"] == "true"
+    assert marker["has_agents_md"] == "true"
+    assert marker["primary_agent"] == ""  # Generic is never a primary agent
+    assert marker["repo_age_days"] == ""  # no creation date
+    assert marker["is_active_last_90d"] == "0"
+
+    # Without a stack name, each repo is labelled with its own language.
+    plain = client.get(f"/runs/{detect_id}/export?format=comparison")
+    stacks = {
+        row["full_name"]: row["stack"]
+        for row in csv.DictReader(io.StringIO(plain.content.decode("utf-8-sig")))
+    }
+    assert stacks == {"octo/one": "Rust", "octo/r2": "Go"}

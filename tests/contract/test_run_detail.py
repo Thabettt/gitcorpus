@@ -797,3 +797,78 @@ def test_run_detail_compare_form_needs_no_previous_same_hash_run(clean: Engine, 
 
     assert f'href="/runs/{run_id}/diff"' in html
     assert 'id="compare-against"' not in html
+
+
+def test_run_page_shows_token_mode(clean: Engine, tmp_path):
+    run_id = seed_run(clean, tmp_path)
+    client = make_client(clean, tmp_path)
+    assert "tokens single" in client.get(f"/runs/{run_id}").text
+    summary = {
+        "token_pool": {
+            "mode": "pool4",
+            "accounts": [{"fingerprint": f"fp{index}aaaaaaaa"} for index in range(4)],
+        }
+    }
+    with clean.begin() as connection:
+        connection.execute(
+            text("UPDATE runs SET result_summary = CAST(:s AS jsonb) WHERE id = :id"),
+            {"s": json.dumps(summary), "id": run_id},
+        )
+    html = client.get(f"/runs/{run_id}").text
+    assert "tokens four-account pool" in html
+    assert all(f"fp{index}aaaaaaaa" in html for index in range(4))
+
+
+def test_status_shows_per_token_strip_for_pooled_search(clean: Engine, tmp_path):
+    run_id = seed_run(clean, tmp_path)
+    accounts = [
+        {
+            "fingerprint": f"fp{i}",
+            "dispatches": 100 + i,
+            "graphql_remaining": 4000 - i,
+            "core_remaining": 4999,
+            "secondary_hits": 1 if i == 2 else 0,
+            "transient_hits": 0,
+            "active": 0,
+            "active_limit": 10,
+            "disabled": False,
+            "cooldown_seconds": 30.0 if i == 2 else 0.0,
+        }
+        for i in range(4)
+    ]
+    summary = {"token_pool": {"mode": "pool4", "accounts": accounts}}
+    with clean.begin() as connection:
+        connection.execute(
+            text("UPDATE runs SET result_summary = CAST(:s AS jsonb) WHERE id = :id"),
+            {"s": json.dumps(summary), "id": run_id},
+        )
+    html = make_client(clean, tmp_path).get(f"/partials/runs/{run_id}/status").text
+    assert 'id="run-token-pool"' in html
+    assert html.count('class="tally-cell token-cell') == 4
+    assert "3,998" in html and "101" in html
+    assert "cooling 30s" in html
+
+
+def test_status_has_no_token_strip_for_single_token_search(clean: Engine, tmp_path):
+    run_id = seed_run(clean, tmp_path)
+    html = make_client(clean, tmp_path).get(f"/partials/runs/{run_id}/status").text
+    assert 'id="run-token-pool"' not in html
+
+
+def test_incomplete_search_shows_its_recorded_warnings(clean: Engine, tmp_path):
+    run_id = create_run(clean, FILTER, api_version=API_VERSION)
+    reason = "collected 52925 unique repos of ~52927 matching; results are incomplete"
+
+    def runner(_run_id: int, _spec: dict) -> RunPayload:
+        return RunPayload(
+            total_count=1,
+            fetched=1,
+            incomplete=True,
+            warnings=[reason],
+            items=[payload_item(1296269, "octo/hello", 80)],
+        )
+
+    execute_run(clean, run_id, runner=runner, runs_root=str(tmp_path / "runs"))
+    html = make_client(clean, tmp_path).get(f"/runs/{run_id}").text
+    assert reason in html
+    assert "step(s) of finding repos did not finish" not in html

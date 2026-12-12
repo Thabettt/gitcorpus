@@ -1,6 +1,6 @@
 # Console Spec (US4) — gitcorpus Operator Console
 
-**Status**: Implemented (2026-10-01→03; outcomes in `../docs/development-log.md`). Approved-for-overnight v1; **UX flow revised 2026-10-02** — see `console-ux-redesign.md`. This spec remains authoritative for the backend and route contract; later phases (corpora, settings, system/metrics, quality, run controls) extended the route table — those rows are marked below, and the implementation is the final authority. Parents: `spec.md` (Frozen v3), `tasks.md` (T019–T037, T051), `contracts/search-api.md`, `data-model.md`. Plan of record: `console-plan.md`.
+**Status**: Implemented (2026-10-01→03; outcomes in `../docs/development-log.md`). Approved-for-overnight v1; **UX flow revised 2026-10-02** — see `console-ux-redesign.md`. This spec remains authoritative for the backend and route contract; later phases (corpora, settings, system/metrics, quality, run controls, detection, analysis, Compare stacks, Guide) extended the route table — those rows are marked below (route table re-checked against the code 2026-12-03), and the implementation is the final authority. Parents: `spec.md` (Frozen v3), `tasks.md` (T019–T037, T051), `contracts/search-api.md`, `data-model.md`. Plan of record: `console-plan.md`.
 
 ## Goal
 
@@ -54,6 +54,9 @@ CREATE INDEX run_items_stars_idx ON run_items (run_id, stargazers DESC);
 -- Amendment (migrations 0010, 0011, 2026-10-06/07): live progress columns
 -- `progress_phase`, `progress_done`, `progress_total`, `progress_updated_at`,
 -- `progress_started_at`; cleared on terminal states and orphan recovery.
+-- Amendment (migration 0016): runs gained `kind` ('find' | 'detect'),
+-- `source_run_id`, `result_summary`; run_items gained `detection`.
+-- Amendment (migration 0020): run_items gained `repo_created_at`, `commit_count`.
 
 CREATE TABLE saved_filters (
   id            BIGSERIAL PRIMARY KEY,
@@ -68,8 +71,8 @@ CREATE TABLE saved_filters (
 
 - Single background worker (in-process thread), FIFO queue; one Find at a time; `POST /find` enqueues and redirects.
 - Lifecycle: `queued` → `running` → (`done` | `partial` when any shard/page incomplete | `failed` | `cancelled` when the operator stops it). Cancellation is cooperative (`lib/cancellation.py` contextvar, checked in the planner loop, per shard/page, per GraphQL chunk, and per enrichment segment); the in-flight shard is left PENDING so a resume reclaims it. Resume accepts failed, partial, and cancelled runs.
-- A throttled reporter (1 s; phase changes immediate) writes the live progress columns. Phases: starting, discovering, hydrating, enriching, writing (labels: Starting, Finding repos, Fetching details, Applying filters, Saving results).
-- Uses the existing pipeline (`run_search_discovery` / `run_since_scan` / `run_org_enum`) for discovery, then hydration/enrichment/virtual filters for the result set, then snapshots `run_items` and writes the bundle (`bundle.json` + `corpus.csv`) under `runs/{filter_hash}/{run_id}/`.
+- A throttled reporter (1 s; phase changes immediate) writes the live progress columns. Phases: starting, discovering, hydrating, saving, enriching, writing (labels: Starting, Finding repos, Fetching details, Saving details, Applying filters, Saving results).
+- Uses the existing pipeline (`run_search_discovery`; `run_since_scan` is quarantined and `run_org_enum` is not reachable from a route) for discovery, then hydration/enrichment/virtual filters for the result set, then snapshots `run_items` and writes the bundle (`bundle.json` + `corpus.csv`) under `runs/{filter_hash}/{run_id}/`.
 - Audit rows continue to be written per response (FR-010).
 
 ### Routes
@@ -79,13 +82,16 @@ CREATE TABLE saved_filters (
 | GET | `/health` | DB/Redis/token-present badges (never values) |
 | GET | `/` | Dashboard: recent runs, health, quick find |
 | GET | `/find` | Filter form (all 06-matrix groups + virtuals; `props.*` enabled only with a single `org:`) |
+| GET | `/vsearch/` | The same filter form under the contract's path |
+| GET | `/partials/find/matches` | htmx fragment for the form's live match preview (added post-v1) |
 | POST | `/find` | Validates, creates a run, enqueues, 303 → `/runs/{id}` |
 | GET | `/vsearch/repos` | Frozen JSON contract (`contracts/search-api.md`) — synchronous/small queries |
 | POST | `/vsearch/run` | Filter-spec JSON upload (contract) |
 | GET | `/vsearch/runs/{filter_hash}` | Replay contract (latest run for hash) |
+| GET | `/vsearch/runs/{filter_hash}/export?format=json\|csv` | Bundle download by filter hash |
 | GET | `/runs` | History list (filters: status, hash; paginated) |
 | GET | `/runs/{id}` | Run detail page |
-| GET | `/runs/{id}/export?format=json\|csv` | Bundle download |
+| GET | `/runs/{id}/export?format=json\|csv\|detections\|detections-json\|comparison` | Bundle download (the detection and comparison formats were added with detection) |
 | POST | `/runs/{id}/replay` | New run from stored filter-spec |
 | POST | `/runs/{id}/resume` | Resume a failed, partial, or cancelled run (added post-v1) |
 | POST | `/runs/{id}/cancel` | Stop a queued/running run (CSRF); status `cancelled`, resumable (added post-v1) |
@@ -93,7 +99,7 @@ CREATE TABLE saved_filters (
 | GET | `/runs/{id}/diff?against={id2}` | Diff page |
 | GET | `/api/runs/{id}/diff?against={id2}` | Diff JSON (`added`, `removed`, `changed[{field,from,to}]`) |
 | GET | `/filters` | Saved filter library |
-| POST | `/filters` / POST `/filters/{id}/delete` | Save / delete (rename optional) |
+| POST | `/filters` / POST `/filters/{id}/delete` | Save / delete |
 | GET | `/partials/runs/{id}/status` | htmx poll: status banner, counts, live phase/done/total/percent/ETA, elapsed clock, Stop control (stops at terminal state) |
 | GET | `/partials/runs/{id}/table?sort=&dir=&page=` | htmx results table fragment |
 | GET | `/runs/{id}/clone-estimate?limit=&mode=` | disk estimate preview (R54) |
@@ -102,9 +108,18 @@ CREATE TABLE saved_filters (
 | GET | `/runs/{id}/quality` + `/partials/runs/{id}/quality` | data-quality report JSON / htmx fragment (added post-v1) |
 | GET | `/corpora`, `/corpora/{id}`; POST `/runs/{id}/corpus`; POST `/corpora/{id}/delete` | frozen corpora (added post-v1) |
 | GET/POST | `/settings` | run limits; env-pinned fields read-only (added post-v1) |
-| GET | `/system`, `/partials/status-dot` | status/performance/limits page + header dot (added post-v1) |
+| GET | `/system`, `/partials/status-dot`, `/partials/status-bar`, `/partials/github-points` | status/performance/limits page, header dot, status bar, remaining GitHub points (added post-v1) |
 | GET | `/metrics`, `/api/metrics`, `/partials/metrics` | SLO dashboard / JSON / fragment (added post-v1) |
 | POST | `/filters/{id}/run`, `/filters/{id}/rename` | run / rename a saved filter (added post-v1) |
+| GET | `/detections`, `/detections/{id}` | detection run list and detail (added post-v1) |
+| GET/POST | `/detections/new`, `/detections/from/{id}` | start a detection run, blank or from a finished search (added post-v1) |
+| GET | `/partials/detections/{id}/estimate`, `/partials/detections/{id}/status` | detection cost estimate and live status fragments (added post-v1) |
+| POST | `/detections/flush` / GET `/partials/detections/flush/status` | delete leftover `detect-*` clone folders not used by an active run / progress (added post-v1) |
+| GET | `/api/detections/{id}/evidence` | detection evidence JSON (added post-v1) |
+| GET | `/api/trace-packs`, `/api/trace-packs/{version}` | frozen trace packs JSON (added post-v1) |
+| GET | `/analysis`, `/analysis/{id}`, `/analysis/{id}/dashboard`; POST `/analysis/{id}/country-backfill` | analysis reports, chart dashboard, owner-country backfill (added post-v1) |
+| GET | `/compare` | Compare stacks: compare exported CSVs per language stack in the browser (added post-v1) |
+| GET | `/guide` | in-app guide (added post-v1) |
 
 ## UX requirements
 
@@ -114,7 +129,7 @@ CREATE TABLE saved_filters (
 - **Clone control**: modal with slider + numeric input (top-N by current sort), mode radio (shallow / file-only / windowed), disk estimate with low-disk warning, resumable progress view.
 - **Diff**: select a second run for the same filter hash; table of added/removed/changed (stars, pushed_at, archived, status flags) with counts summary.
 - **Saved filters**: list with name, hash, last run; one-click load into the form; save-from-form; delete with confirmation.
-- **Keyboard-first**: `/` focuses search, `g h` home, `g f` find, `g r` runs, `j/k` row navigation, `Enter` open, `?` shortcut help modal.
+- **Keyboard-first**: `g` then `h` home, `n` new search, `s` searches, `c` corpora, `l` library, `d` detections, `a` analysis (`g f` and `g r` still work as aliases for new search and searches); `j/k` row navigation, `Enter` open, `?` shortcut help modal, `Esc` closes it. (The v1 `/` focus-search shortcut was dropped.)
 - **Dark mode**: `prefers-color-scheme` default + toggle persisted in `localStorage`; no flash-of-wrong-theme (inline script).
 - **States everywhere**: loading (htmx indicator), empty (explanatory), error (actionable), disabled (during active runs).
 
@@ -127,11 +142,11 @@ CREATE TABLE saved_filters (
 
 ## Security & ops
 
-- Binds `127.0.0.1:8000` only. No auth (local single-operator) — documented.
+- Binds `127.0.0.1:8000` by default (`GITCORPUS_HOST` / `GITCORPUS_PORT` override it). No auth (local single-operator) — documented.
 - Minimal CSRF protection on POSTs (double-submit token cookie + hidden field).
 - Secrets never rendered; `/health` shows only present/absent.
 - Start: `.venv\Scripts\python.exe -m uvicorn serve.app:app --host 127.0.0.1 --port 8000` from a shell with `PYTHONPATH=src`, plus a `src/serve/__main__.py` convenience (`PYTHONPATH=src .venv\Scripts\python.exe -m serve`).
-- htmx and the hand-rolled `app.css`/`app.js` are **vendored locally** (`src/serve/static/`), committed; no CDN, no Node/Tailwind build at runtime (R46).
+- htmx, Chart.js and the hand-rolled `app.css`/`app.js` are **vendored locally** (`src/serve/static/`), committed; no Node/Tailwind build at runtime (R46). One exception to "no CDN": the Compare stacks page loads PapaParse and two Chart.js plugins from jsDelivr and a world map from unpkg.
 
 ## Testing
 

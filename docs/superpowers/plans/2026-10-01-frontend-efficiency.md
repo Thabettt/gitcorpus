@@ -1,5 +1,7 @@
 # Frontend Efficiency Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the 2026-10-01 efficiency pass. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stop clone-progress polls from growing without bound, pause polling in hidden tabs, cache static assets, and make `j`/`k` row navigation O(1)-per-keypress.

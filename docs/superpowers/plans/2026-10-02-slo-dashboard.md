@@ -1,5 +1,7 @@
 # SLO / Ops Dashboard Implementation Plan
 
+> **Status check (2026-12-03):** Implemented (`/metrics`, `/api/metrics`). The REST search bucket it reports is no longer used by discovery, which runs on the GraphQL points meter since 2026-10-08. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A local `/metrics` page (plus JSON API) showing the FR-010 signals explorers and operators need: search budget remaining, incomplete-results ratio, 422 / 403+429 rates, p95 latency, shard coverage, geo unmatched rate, plus limiter pauses, queue depth, and run counts by status.

@@ -1,5 +1,7 @@
 # Detection evidence exports: Excel-safe CSVs, two export groups with CSV/JSON, elapsed time
 
+> **Status check (2026-12-03):** Implemented 2026-10-18. Since then the evidence exports dropped the per-row `run_id` and `pack_version` (the filename carries them), schema-v2 packs added lifecycle columns, and detect runs gained a third export, `comparison` (the Compare stacks CSV). This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 **Base:** `255bc31` (run-wide detection filters, streamed exports, facet table — shipped and verified)
 **Spec:** user request 2026-10-18 (three numbered asks). Follow-up to the detection evidence/export work.
 

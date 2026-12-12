@@ -1,5 +1,7 @@
 # Run #100 Pre-Flight — Accuracy & Throughput Execution Plan
 
+> **Status check (2026-12-03):** Implemented around 2026-10-19 on `main` (pack `2026-10-19`, shared repo walk session, `GITCORPUS_PHASE_METRICS`, `GITCORPUS_PR_GATE`, the cat-file watchdog); this plan file itself was merged on 2026-11-15. The worktree paths below no longer exist. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 Source: controller pre-flight audit (2026-10-19), Run #99 post-mortem at
 `docs/findings/2026-10-18-run99-detection-analysis.md`, and scratch probes under
 `C:\Users\Abdul\AppData\Local\Temp\opencode\gcprobe2\`.

@@ -698,3 +698,30 @@ def test_recent_filters_quick_pick_is_opt_in_and_empty_by_default(clean: Engine,
     assert "renderRecentFilters" in script
     helper = client.get("/static/recentfilters.js")
     assert helper.status_code == 200
+
+
+def _set_token_mode(engine: Engine, mode: str) -> None:
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO app_settings (id) VALUES (1) ON CONFLICT DO NOTHING"))
+        connection.execute(
+            text("UPDATE app_settings SET api_token_mode = :m WHERE id = 1"), {"m": mode}
+        )
+
+
+def test_new_search_shows_pool_line(clean: Engine, tmp_path, monkeypatch):
+    monkeypatch.delenv("GITCORPUS_API_TOKEN_MODE", raising=False)
+    monkeypatch.setenv("GITHUB_TOKENS", "one,two,three,four")
+    _set_token_mode(clean, "pool4")
+    html = make_client(clean, tmp_path).get("/find").text
+    assert "Uses the four-account pool" in html
+    assert 'href="/settings"' in html
+
+
+def test_new_search_disabled_when_pool_not_ready(clean: Engine, tmp_path, monkeypatch):
+    monkeypatch.delenv("GITCORPUS_API_TOKEN_MODE", raising=False)
+    monkeypatch.delenv("GITHUB_TOKENS", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "one")
+    _set_token_mode(clean, "pool4")
+    html = make_client(clean, tmp_path).get("/find").text
+    assert 'value="find" disabled' in html
+    assert "exactly four tokens are required" in html

@@ -1,5 +1,7 @@
 # Adaptive Rate Controller Implementation Plan
 
+> **Status check (2026-12-03):** Implemented 2026-10-10 and still off by default. It is now a checkbox on `/settings` (migration `0015`); `GITCORPUS_ADAPTIVE=1` remains as an override that pins it on. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (- [ ]) syntax for tracking.
 
 **Goal:** Add a default-off, env-gated three-loop adaptive controller (AIMD concurrency window + batch-size guard + hourly quota pacer + whole-pool pause) to the GraphQL batch engine so runs shrink on the first pushback, never drain the point meter to zero, and stop cleanly instead of sleeping to reset.

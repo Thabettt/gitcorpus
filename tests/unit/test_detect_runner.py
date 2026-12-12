@@ -117,7 +117,7 @@ def test_api_runner_uses_a_fixed_four_token_pool_with_twelve_workers(clean_db, m
         {
             "detect_concurrency": 64,
             "limiter_max_concurrent": 18,
-            "detect_token_mode": "pool4",
+            "api_token_mode": "pool4",
         },
     )
     sentinel = RunPayload(total_count=0, items=[])
@@ -176,7 +176,7 @@ def test_api_runner_uses_a_fixed_four_token_pool_with_twelve_workers(clean_db, m
 def test_api_runner_rejects_an_incomplete_token_pool(clean_db, monkeypatch):
     engine = clean_db()
     freeze_pack(engine, PACK)
-    update_run_settings(engine, {"detect_token_mode": "pool4"})
+    update_run_settings(engine, {"api_token_mode": "pool4"})
     monkeypatch.setattr("serve.detect.load_tokens", lambda: ["one", "two"])
     spec = DetectOptions(
         source_run_id=1,

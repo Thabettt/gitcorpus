@@ -1,5 +1,7 @@
 # Adversarial-Path Hardening Implementation Plan
 
+> **Status check (2026-12-03):** Implemented in the quality-hardening program (finished 2026-10-02; see `2026-10-02-quality-hardening-execution-report.md`). The middlewares, deadlines, clone cancellation and health probe are in `src/serve/middleware.py`, `src/lib/deadlines.py` and `src/serve/pages.py`. One later change: `/detections/new` (repo-list import) is exempt from the body cap. This is a dated record and describes the code as it was then; for the current state see the [README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close the audited web-security and outage findings by adding origin-aware CSRF, Host allowlisting, request-body caps, a single deadline policy, clone timeout/cancellation, Redis fail-loud, a single-flight health probe, and malformed-input tolerance — without changing one byte of normal-use behavior.

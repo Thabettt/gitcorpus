@@ -31,10 +31,10 @@
     {% for row in rows %}
       <tr id="run-item-{{ row.repo_id }}" data-full-name="{{ row.full_name }}"{% if row.repo_id is none %} class="tombstone"{% endif %}>
         <td class="gutter">{{ '%02d' % loop.index }}</td>
-        <td><span class="repo-name">{{ row.full_name }}</span><span class="repo-sub mono">{% if row.repo_id is none %}tombstone — record retained{% else %}id {{ row.repo_id }} · {{ row.pushed_at or '—' }}{% endif %}</span></td>
+        <td><span class="repo-name">{{ row.full_name }}</span><span class="repo-sub mono">{% if row.repo_id is none %}tombstone — record retained{% else %}id {{ row.repo_id }}{% endif %}</span></td>
         <td class="num">{{ "{:,}".format(row.stargazers) if row.stargazers is not none else '—' }}</td>
         {% if not compact %}<td class="num">{{ "{:,}".format(row.forks_count) if row.forks_count is not none else '—' }}</td>{% endif %}
-        <td class="mono">{{ row.pushed_at or '—' }}</td>
+        <td class="mono" title="{{ row.pushed_at or '' }}">{{ (row.pushed_at or '—')[:10] }}</td>
         {% if not compact %}<td>{{ row.language or '—' }}</td>{% endif %}
         {% if not compact %}<td>{{ row.license_spdx or '—' }}</td>{% endif %}
         <td><span class="geo" data-country="{{ row.country_iso }}">{{ row.country_iso or '—' }}</span>{% if row.geo_confidence %} <span class="geo-conf" data-confidence="{{ row.geo_confidence }}">{{ row.geo_confidence }}</span>{% endif %}</td>
