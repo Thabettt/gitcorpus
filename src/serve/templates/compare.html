@@ -467,7 +467,10 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf77"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-gl3d-dist-min@2.35.2/plotly-gl3d.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts-gl@2.0.9/dist/echarts-gl.min.js"></script>
+<script src="/static/compare.js?v=perf83"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -792,6 +795,60 @@
   border-color: var(--gc-accent, #1d3557);
 }
 .compare-info-btn:active { transform: translateY(1px); }
+
+.compare-3d-btn {
+  margin-left: .35rem;
+  padding: 2px 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--gc-accent, #1d3557) 35%, transparent);
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--gc-accent, #1d3557) 75%, transparent);
+  cursor: pointer;
+  opacity: .6;
+  font: 700 10px/1.4 "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: .04em;
+  transition: opacity .15s ease, color .15s ease, background .15s ease, border-color .15s ease, transform .15s ease;
+}
+.compare-chart-card:hover .compare-3d-btn { opacity: 1; }
+.compare-3d-btn:hover, .compare-3d-btn:focus-visible {
+  opacity: 1;
+  color: #fff;
+  background: var(--gc-accent, #1d3557);
+  border-color: var(--gc-accent, #1d3557);
+  outline: none;
+}
+.compare-3d-btn.active {
+  opacity: 1;
+  color: #fff;
+  background: var(--gc-accent, #1d3557);
+  border-color: var(--gc-accent, #1d3557);
+}
+.compare-3d-btn:active { transform: translateY(1px); }
+
+.compare-chart-3d-host {
+  width: 100%;
+  min-height: 420px;
+}
+.compare-chart-wrap { position: relative; }
+.compare-chart-wrap .compare-3d-loader {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--gc-surface, #fffdf8) 80%, transparent);
+  z-index: 3;
+  gap: .5rem;
+  font-size: .85rem;
+  color: var(--gc-muted, #6d6554);
+}
+.compare-chart-wrap .compare-3d-loader::before {
+  content: "";
+  width: 18px; height: 18px;
+  border: 2px solid color-mix(in srgb, var(--gc-accent, #1d3557) 35%, transparent);
+  border-top-color: var(--gc-accent, #1d3557);
+  border-radius: 999px;
+  animation: compare3dSpin .7s linear infinite;
+}
+@keyframes compare3dSpin { to { transform: rotate(360deg); } }
 
 .compare-info-backdrop {
   position: fixed;

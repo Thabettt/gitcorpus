@@ -1233,6 +1233,18 @@ const CHART_INFO = {
     howTo: "Taller bar = more repos showed that type of evidence. Compare which signals are strong versus weak per stack.",
     why: "AI leaves different footprints in different stacks. Shows where the proof of AI usage actually lives.",
   },
+  "chart-agents-md-exclusion": {
+    title: "AGENTS.md Exclusion Impact",
+    what: "How much the current adoption rate would grow if repos whose ONLY AI signal is a shared AGENTS.md marker were counted in.",
+    howTo: "Dark bar = adoption rate as reported. Light extension = extra repos added back if the AGENTS.md-only exclusion were lifted.",
+    why: "AGENTS.md is a generic prompt file that can live in any repo without proof an agent was used. The chart shows how conservative the main rate is.",
+  },
+  "chart-intensity-distribution": {
+    title: "Adoption Intensity Distribution",
+    what: "Among AI-using repos in each stack, how much of their recent code is actually written by AI.",
+    howTo: "Each bar shows a percentile range: thick = middle half of repos (P25–P75), thin whiskers = P10–P90. A high bar means AI writes a lot of the code.",
+    why: "Separates stacks where AI is a light assistant from stacks where AI does most of the coding.",
+  },
   // ── Agents ─────────────────────────────────────────────────────────────
   "compare-agent-lifecycle-stacks": {
     title: "Agent Lifecycle Funnel",
@@ -1288,6 +1300,18 @@ const CHART_INFO = {
     howTo: "Bigger rectangle = more repos use that tool. Tile color = pricing category (Free / Pay-per-use / Subscription / Unknown).",
     why: "One picture that shows both which tools are popular AND whether they are free or paid.",
   },
+  "chart-agent-debuts": {
+    title: "Agent Debut Timeline",
+    what: "For each top AI tool in each stack, when did it first show up — the earliest repo (P0) and the typical arrival time (median P50).",
+    howTo: "Each horizontal bar spans from P0 (first-ever appearance) to P50 (half of its repos had adopted by this date). A short bar = adoption came in a sudden wave; a long bar = slow diffusion.",
+    why: "Separates tools that spread like wildfire from ones that trickled in gradually.",
+  },
+  "chart-agent-pioneer-lag": {
+    title: "Agent Pioneer Repo — Creation vs First Signal",
+    what: "For each top agent in each stack, the one 'pioneer' repo with the earliest-ever first signal. Shows both its creation date (hollow dot) and its first-signal date (filled dot).",
+    howTo: "A long line between the two dots = the agent arrived long after the repo was born (retrofit). A short line = agent arrived at or near repo birth (greenfield). Click a dumbbell to open the pioneer repo's details.",
+    why: "Spots the 'patient zero' of each tool in each stack — useful for provenance questions and retrofit-vs-greenfield storytelling.",
+  },
   "chart-adoption-per-agent": {
     title: "Adoption Depth per Agent",
     what: "For each popular AI tool, the share of its users who use it deeply (not just trying it out).",
@@ -1318,6 +1342,18 @@ const CHART_INFO = {
     what: "How well we identified each repo's country from owner data.",
     howTo: "Big bars = we were able to pin down the country. Small bars = we couldn't tell where the repo is from.",
     why: "Tells you how reliable the geographic charts are for this stack before you trust them.",
+  },
+  "chart-country-transparency": {
+    title: "Country Transparency per Stack",
+    what: "Per country, what share of owners openly declared their location (strong signal) versus those only inferred weakly (e.g. from a blog TLD or timezone).",
+    howTo: "Top of each bar = strong declarations (flag, country name, ISO code). Bottom = weaker inferences. Pick a stack from the dropdown to filter.",
+    why: "High-transparency countries give more trustworthy adoption numbers; low-transparency ones warrant caution.",
+  },
+  "chart-country-top5-strong": {
+    title: "Top 5 Countries — Strong Location Share",
+    what: "The five countries where owners most openly declare their location (flag, country name, ISO code, or named city).",
+    howTo: "Taller bar = higher share of declarations are 'strong' (vs. inferred). Pick a stack to see its leaderboard; 'All stacks' pools across the corpus.",
+    why: "These countries deliver the cleanest geographic adoption signal. Perfect for anchoring country-level stories.",
   },
   "chart-world-regions": {
     title: "Adoption by World Region",
@@ -1458,6 +1494,12 @@ const CHART_INFO = {
     howTo: "Peaks = months where lots of new repos from that country adopted AI.",
     why: "Spots acceleration events or news-driven adoption spikes.",
   },
+  "chart-creation-cohorts": {
+    title: "Adoption by Creation Cohort",
+    what: "Groups repos by the quarter they were first created on GitHub, then shows what share of each quarter's repos ended up using AI.",
+    howTo: "Each bar is one creation quarter. Taller bar = that cohort adopted AI more. Quarters with fewer than 20 repos per stack are skipped.",
+    why: "Separates 'born agentic' repos (recent quarters) from older ones retrofitted with AI later.",
+  },
   // ── Size ───────────────────────────────────────────────────────────────
   "chart-size-tertile": {
     title: "Adoption Rate by Stars Tertile",
@@ -1501,6 +1543,18 @@ const CHART_INFO = {
     what: "AI adoption rate per framework hint (Django, Spring, React, etc.).",
     howTo: "Taller bar = repos using that framework adopt AI more. Frameworks with fewer than 5 repos are hidden.",
     why: "Shows whether AI adoption depends on which framework a repo uses.",
+  },
+  "compare-framework-dotplot-stacks": {
+    title: "Framework Adoption vs Sample Size",
+    what: "Same adoption-by-framework story, but each framework is a dot whose size shows how many repos it represents. JS/TS only.",
+    howTo: "X-axis = adoption rate. Bigger dot = more repos, so more trustworthy. The dashed line is the stack's overall adoption rate — dots to the right of it beat the average.",
+    why: "Keeps sample-size weight visible so you don't overweight a 5-repo framework that happens to show 100% adoption.",
+  },
+  "chart-license-adoption": {
+    title: "Adoption Rate by License",
+    what: "AI adoption rate split by what open-source license the repo uses (MIT, Apache-2.0, Copyleft, etc.).",
+    howTo: "Taller bar = that license community adopts AI more. Bars hidden when fewer than 30 repos per stack × license.",
+    why: "Tells you whether permissive-licence repos lean into AI more than copyleft ones, or whether license has no effect.",
   },
   "chart-agent-market-share": {
     title: "Agent Market Share Over Time",
@@ -1673,6 +1727,320 @@ function escapeHtml(s) {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+
+// ── 3D toggle registry ──────────────────────────────────────────────────────
+// Lets specific 2D Chart.js charts expose a "3D" pill that swaps the canvas
+// for a Plotly 3D rendering in-place, with a chart-local loader.
+const _3D_RENDERERS = {}; // canvasId -> async function(hostDiv, chartJsInstance)
+const _3D_STATE     = {}; // canvasId -> { active: bool, hostDiv, rendered: bool }
+
+function register3DRenderer(canvasId, fn) { _3D_RENDERERS[canvasId] = fn; }
+
+function attach3DToggleButtons() {
+  Object.keys(_3D_RENDERERS).forEach(canvasId => {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const card = canvas.closest(".compare-chart-card");
+    if (!card) return;
+    const heading = card.querySelector("h3, h4");
+    if (!heading) return;
+    if (heading.querySelector(".compare-3d-btn")) return;
+    const btn = document.createElement("button");
+    btn.className = "compare-3d-btn";
+    btn.type = "button";
+    btn.title = "Toggle 3D view";
+    btn.setAttribute("aria-label", "Toggle 3D view");
+    btn.textContent = "3D";
+    btn.dataset.canvasId = canvasId;
+    btn.addEventListener("click", ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      toggle3D(canvasId, btn);
+    });
+    heading.appendChild(btn);
+  });
+}
+
+function toggle3D(canvasId, btn) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const wrap = canvas.closest(".compare-chart-wrap");
+  if (!wrap) return;
+  const state = _3D_STATE[canvasId] || (_3D_STATE[canvasId] = { active: false, rendered: false });
+
+  if (state.active) {
+    // Back to 2D: hide plotly, show canvas.
+    if (state.hostDiv) state.hostDiv.style.display = "none";
+    canvas.style.display = "";
+    btn.classList.remove("active");
+    btn.textContent = "3D";
+    state.active = false;
+    return;
+  }
+
+  // Switching to 3D: show chart-local spinner, then render.
+  const loader = document.createElement("div");
+  loader.className = "compare-3d-loader";
+  loader.textContent = "Rendering 3D…";
+  wrap.appendChild(loader);
+  canvas.style.display = "none";
+  btn.classList.add("active");
+  btn.textContent = "2D";
+  state.active = true;
+
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    try {
+      if (!state.hostDiv) {
+        state.hostDiv = document.createElement("div");
+        state.hostDiv.className = "compare-chart-3d-host";
+        state.hostDiv.id = canvasId + "-3d";
+        wrap.appendChild(state.hostDiv);
+      }
+      state.hostDiv.style.display = "";
+      if (!state.rendered) {
+        const chartJs = charts[canvasId];
+        await _3D_RENDERERS[canvasId](state.hostDiv, chartJs);
+        state.rendered = true;
+      } else if (typeof state.resize === "function") {
+        state.resize();
+      } else if (typeof Plotly !== "undefined" && state.hostDiv && state.hostDiv._plotly) {
+        Plotly.Plots.resize(state.hostDiv);
+      }
+    } catch (e) {
+      console.error("3D render failed:", e);
+      state.hostDiv && (state.hostDiv.innerHTML = `<div class="muted" style="padding:1rem;text-align:center">3D render failed: ${_escHtml(String(e.message || e))}</div>`);
+    } finally {
+      loader.remove();
+    }
+  }));
+}
+
+// Build 12 mesh3d triangles for a rectangular prism (bar) centered at (cx, cy)
+// with half-width hw, going from z=0 to z=h.
+function _bar3dPrism(cx, cy, h, hw, color) {
+  const x = [cx-hw, cx+hw, cx+hw, cx-hw, cx-hw, cx+hw, cx+hw, cx-hw];
+  const y = [cy-hw, cy-hw, cy+hw, cy+hw, cy-hw, cy-hw, cy+hw, cy+hw];
+  const z = [0, 0, 0, 0, h, h, h, h];
+  // 6 faces × 2 triangles each = 12 triangles
+  const i = [0,0,  4,4,  0,0,  1,1,  2,2,  3,3];
+  const j = [1,2,  6,7,  1,5,  2,6,  3,7,  0,4];
+  const k = [2,3,  5,6,  5,4,  6,5,  7,6,  4,7];
+  return { type: "mesh3d", x, y, z, i, j, k, color, opacity: 0.92, flatshading: true, hoverinfo: "skip" };
+}
+
+async function render3DIncomeByStack(host, chartJsInstance) {
+  if (typeof Plotly === "undefined") throw new Error("Plotly not loaded");
+  if (!chartJsInstance) throw new Error("source chart missing");
+  const labels   = chartJsInstance.data.labels || [];          // income tiers
+  const datasets = chartJsInstance.data.datasets || [];        // one per stack
+  const stacks   = datasets.map(d => d.label || "");
+  const th = getTheme();
+  const dark = (document.documentElement.getAttribute("data-theme") || "").toLowerCase() === "dark";
+  const paper = dark ? "#1a1a1a" : "#fffdf8";
+  const grid  = dark ? "#333"    : "#d8d4c7";
+
+  const hw = 0.33;
+  const traces = [];
+  // Also a scatter3d layer to carry per-bar hover info (anchor at bar top).
+  const hoverX = [], hoverY = [], hoverZ = [], hoverText = [];
+
+  datasets.forEach((d, iy) => {
+    const color = typeof d.backgroundColor === "string" ? d.backgroundColor.replace(/cc$/i, "") : "#1565C0";
+    (d.data || []).forEach((v, ix) => {
+      if (v == null) return;
+      const n = (d._n && d._n[ix]) || 0;
+      traces.push(_bar3dPrism(ix, iy, v, hw, color));
+      hoverX.push(ix); hoverY.push(iy); hoverZ.push(v);
+      hoverText.push(`<b>${d.label}</b><br>${labels[ix]}<br>Adoption: ${v.toFixed(1)}%<br>n=${n.toLocaleString()}`);
+    });
+  });
+  if (hoverX.length) {
+    traces.push({
+      type: "scatter3d", mode: "markers",
+      x: hoverX, y: hoverY, z: hoverZ,
+      marker: { size: 6, color: "rgba(0,0,0,0)" },
+      text: hoverText, hovertemplate: "%{text}<extra></extra>",
+      showlegend: false,
+    });
+  }
+
+  const layout = {
+    paper_bgcolor: paper,
+    plot_bgcolor:  paper,
+    margin: { l: 0, r: 0, b: 0, t: 10 },
+    font: { color: th.text, size: 11 },
+    showlegend: false,
+    scene: {
+      xaxis: { title: { text: "Income tier" }, tickmode: "array", tickvals: labels.map((_, i) => i), ticktext: labels, gridcolor: grid, color: th.text, range: [-0.6, labels.length - 0.4] },
+      yaxis: { title: { text: "Stack" },        tickmode: "array", tickvals: stacks.map((_, i) => i), ticktext: stacks,  gridcolor: grid, color: th.text, range: [-0.6, stacks.length - 0.4] },
+      zaxis: { title: { text: "Adoption rate (%)" }, gridcolor: grid, color: th.text, range: [0, 100] },
+      camera: { eye: { x: 1.9, y: -1.7, z: 1.1 } },
+      aspectratio: { x: 1.0, y: 1.0, z: 0.9 },
+    },
+  };
+  await Plotly.newPlot(host, traces, layout, { displaylogo: false, responsive: true, modeBarButtonsToRemove: ["pan3d", "resetCameraLastSave3d"] });
+  host._plotly = true;
+  const st = _3D_STATE["chart-income-group"];
+  if (st) st.resize = () => Plotly.Plots.resize(host);
+}
+
+register3DRenderer("chart-income-group", render3DIncomeByStack);
+
+// ── 3D pioneer dumbbells (ECharts + echarts-gl) ────────────────────────────
+// X=time (creation → first signal), Y=agent, Z=stack.
+// Each (stack, agent) → one line3D segment with hollow created endpoint and
+// filled signal endpoint. Rendered with ECharts rather than Plotly: better
+// categorical 3D axes and less distortion on dumbbell shapes.
+async function render3DAgentPioneerLag(host, chartJsInstance) {
+  if (typeof echarts === "undefined") throw new Error("ECharts not loaded");
+  if (!chartJsInstance) throw new Error("source chart missing");
+  const datasets = chartJsInstance.data.datasets || [];
+  if (!datasets.length) throw new Error("no pioneer data");
+
+  const th = getTheme();
+  const dark = (document.documentElement.getAttribute("data-theme") || "").toLowerCase() === "dark";
+  const paper = dark ? "#1a1a1a" : "#fffdf8";
+  const grid  = dark ? "#333"    : "#d8d4c7";
+
+  // Collect unique agents (Y) and stacks (Z) preserving the Chart.js order.
+  const yLabels = chartJsInstance.data?.labels ||
+                  chartJsInstance.options?.scales?.y?.labels || [];
+  const agents = Array.from(new Set(datasets.map(d => d._agent))).filter(Boolean);
+  const agentOrder = yLabels.length ? yLabels.filter(a => agents.includes(a)) : agents;
+  const stackOrder = [];
+  datasets.forEach(d => { if (d._stack && !stackOrder.includes(d._stack)) stackOrder.push(d._stack); });
+
+  // Build endpoint scatter pools + one line3D series per dumbbell.
+  const createdPts = []; // [tCreated, agentIdx, stackIdx, meta…]
+  const signalPts  = [];
+  const lineSeries = [];
+  datasets.forEach(d => {
+    const m = d._meta; if (!m) return;
+    const ai = agentOrder.indexOf(d._agent);
+    const si = stackOrder.indexOf(d._stack);
+    if (ai < 0 || si < 0) return;
+    const color = (typeof d.borderColor === "string") ? d.borderColor : "#1565C0";
+    createdPts.push({ value: [m.createdMs, ai, si], _color: color,
+                      _stack: d._stack, _agent: d._agent, _meta: m, _which: "created" });
+    signalPts.push({ value: [m.signalMs, ai, si], _color: color,
+                     _stack: d._stack, _agent: d._agent, _meta: m, _which: "signal" });
+    lineSeries.push({
+      type: "line3D",
+      coordinateSystem: "cartesian3D",
+      data: [[m.createdMs, ai, si], [m.signalMs, ai, si]],
+      lineStyle: { color, width: 4, opacity: 0.9 },
+      silent: true,
+    });
+  });
+
+  // Hollow created-markers + filled signal-markers (tooltip-enabled).
+  const hoverFmt = (p) => {
+    const m = p.data && p.data._meta;
+    if (!m) return "";
+    const which = p.data._which === "created" ? "◯ repo created" : "● first signal";
+    return [
+      `<b>${p.data._stack} — ${p.data._agent}</b>  (${which})`,
+      `Pioneer: ${m.fullName || "(unknown)"}`,
+      `Repo created: ${_fmtDateShort(m.createdMs)}`,
+      `First signal: ${_fmtDateShort(m.signalMs)}`,
+      `Gap: ${m.gapDays.toLocaleString()} days`,
+    ].join("<br>");
+  };
+
+  const scatterCreated = {
+    type: "scatter3D",
+    coordinateSystem: "cartesian3D",
+    data: createdPts,
+    symbolSize: 10,
+    itemStyle: {
+      color: (params) => paper,
+      borderColor: (params) => params.data._color,
+      borderWidth: 2,
+      opacity: 1,
+    },
+  };
+  const scatterSignal = {
+    type: "scatter3D",
+    coordinateSystem: "cartesian3D",
+    data: signalPts,
+    symbolSize: 12,
+    itemStyle: {
+      color: (params) => params.data._color,
+      opacity: 1,
+    },
+  };
+
+  const allTimes = createdPts.concat(signalPts).map(p => p.value[0]);
+  const xmin = Math.min(...allTimes), xmax = Math.max(...allTimes);
+  const pad = Math.max((xmax - xmin) * 0.05, 1000 * 60 * 60 * 24 * 30);
+
+  const option = {
+    backgroundColor: paper,
+    textStyle: { color: th.text },
+    tooltip: {
+      show: true,
+      backgroundColor: dark ? "#111" : "#fff",
+      borderColor: grid,
+      textStyle: { color: th.text, fontSize: 12 },
+      formatter: hoverFmt,
+    },
+    xAxis3D: {
+      type: "value",
+      min: xmin - pad,
+      max: xmax + pad,
+      name: "Time",
+      nameTextStyle: { color: th.text },
+      axisLabel: { color: th.text, formatter: (v) => _fmtDateShort(v).slice(0, 7) },
+      axisLine:  { lineStyle: { color: grid } },
+      splitLine: { lineStyle: { color: grid } },
+    },
+    yAxis3D: {
+      type: "category",
+      data: agentOrder,
+      name: "Agent",
+      nameTextStyle: { color: th.text },
+      axisLabel: { color: th.text },
+      axisLine:  { lineStyle: { color: grid } },
+      splitLine: { lineStyle: { color: grid } },
+    },
+    zAxis3D: {
+      type: "category",
+      data: stackOrder,
+      name: "Stack",
+      nameTextStyle: { color: th.text },
+      axisLabel: { color: th.text },
+      axisLine:  { lineStyle: { color: grid } },
+      splitLine: { lineStyle: { color: grid } },
+    },
+    grid3D: {
+      boxWidth: 140,
+      boxDepth: 80,
+      boxHeight: 80,
+      viewControl: {
+        projection: "perspective",
+        alpha: 18,
+        beta: 40,
+        distance: 220,
+        autoRotate: false,
+      },
+      light: {
+        main: { intensity: 1.0, shadow: false },
+        ambient: { intensity: 0.5 },
+      },
+      environment: paper,
+      axisPointer: { lineStyle: { color: grid } },
+    },
+    series: [...lineSeries, scatterCreated, scatterSignal],
+  };
+
+  host.style.minHeight = "520px";
+  const inst = echarts.init(host, dark ? "dark" : null, { renderer: "canvas" });
+  inst.setOption(option);
+  host._echarts = inst;
+  const st = _3D_STATE["chart-agent-pioneer-lag"];
+  if (st) st.resize = () => inst.resize();
+}
+
+register3DRenderer("chart-agent-pioneer-lag", render3DAgentPioneerLag);
 
 function attachInfoButtons() {
   document.querySelectorAll("canvas[id], .compare-slot-html[id], #compare-cooccurrence-table, #compare-country-heatmap, #compare-country-agent-matrix").forEach(el => {
@@ -3880,12 +4248,61 @@ async function renderGeography() {
       const ag = rows.filter(r => r._income === ig && r._lbl === "agentic");
       return ag.filter(r => r._agents.some(a => classifyPricing(a) === "free")).length / ag.length * 100;
     });
+
+    // ── Drill data per bucket (stack-specific) ──────────────────────────────
+    // Adoption bar → countries in the bucket
+    const countryByBucket = INCOME_ORDER.map(ig => {
+      const bag = rows.filter(r => r._income === ig);
+      const byCtry = {};
+      bag.forEach(r => {
+        const c = r._country || "(unknown)";
+        if (!byCtry[c]) byCtry[c] = { country: c, n: 0, adopted: 0 };
+        byCtry[c].n++;
+        if (r._adopted) byCtry[c].adopted++;
+      });
+      return Object.values(byCtry)
+        .map(x => Object.assign(x, { rate: x.n ? x.adopted / x.n * 100 : 0 }))
+        .sort((a, b) => b.n - a.n);
+    });
+    // Paid/Free lines → agent-level rollup within agentic repos in the bucket
+    const toolRollup = (pricingClass) => INCOME_ORDER.map(ig => {
+      const ag = rows.filter(r => r._income === ig && r._lbl === "agentic");
+      const agenticN = ag.length;
+      const byAgent = {};
+      ag.forEach(r => {
+        (r._agents || []).forEach(a => {
+          if (classifyPricing(a) !== pricingClass) return;
+          if (!byAgent[a]) byAgent[a] = { agent: a, repos: 0 };
+          byAgent[a].repos++;
+        });
+      });
+      return Object.values(byAgent)
+        .map(x => Object.assign(x, { pct: agenticN ? x.repos / agenticN * 100 : 0 }))
+        .sort((a, b) => b.repos - a.repos);
+    });
+    const paidByBucket = toolRollup("paid");
+    const freeByBucket = toolRollup("free");
+
+    const bucketLbl = i => INCOME_LABELS[INCOME_ORDER[i]];
+    const mkCountriesTitle = i => `${lbl} · ${bucketLbl(i)} — Countries in this income bucket`;
+    const mkCountriesSub   = i => `${totalNs[i].toLocaleString()} repos · ${countryByBucket[i].length.toLocaleString()} countries`;
+    const mkPaidTitle = i => `${lbl} · ${bucketLbl(i)} — Paid tools in use`;
+    const mkPaidSub   = i => `${paidByBucket[i].length.toLocaleString()} paid tools across ${agenticNs[i].toLocaleString()} agentic repos`;
+    const mkFreeTitle = i => `${lbl} · ${bucketLbl(i)} — Free / accessible tools in use`;
+    const mkFreeSub   = i => `${freeByBucket[i].length.toLocaleString()} free tools across ${agenticNs[i].toLocaleString()} agentic repos`;
+
     mkChart(id, "bar", {
       labels,
       datasets: [
-        { label: "Adoption Rate", data: adoptRates, _n: totalNs, backgroundColor: "#1565C0cc", borderRadius: 3, order: 2 },
-        { label: "Paid Tools %",  data: paidPcts,   _n: agenticNs, type: "line", borderColor: "#E53935", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false },
-        { label: "Free Tools %",  data: freePcts,   _n: agenticNs, type: "line", borderColor: "#43A047", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false },
+        { label: "Adoption Rate", data: adoptRates, _n: totalNs, backgroundColor: "#1565C0cc", borderRadius: 3, order: 2,
+          _drillRows: countryByBucket, _drillTitle: mkCountriesTitle, _drillSubtitle: mkCountriesSub,
+          _drillBody: (host, rws, ctx) => renderCountriesInBucketBody(host, rws, { stack: lbl }) },
+        { label: "Paid Tools %",  data: paidPcts,   _n: agenticNs, type: "line", borderColor: "#E53935", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false,
+          _drillRows: paidByBucket, _drillTitle: mkPaidTitle, _drillSubtitle: mkPaidSub,
+          _drillBody: (host, rws) => renderPricingToolsBody(host, rws, { stack: lbl, pricing: "paid" }) },
+        { label: "Free Tools %",  data: freePcts,   _n: agenticNs, type: "line", borderColor: "#43A047", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false,
+          _drillRows: freeByBucket, _drillTitle: mkFreeTitle, _drillSubtitle: mkFreeSub,
+          _drillBody: (host, rws) => renderPricingToolsBody(host, rws, { stack: lbl, pricing: "free" }) },
       ],
     }, commonOpts({
       plugins: {
@@ -3909,9 +4326,9 @@ async function renderGeography() {
   });
   setProgress(8, TOTAL); await yieldToBrowser();
 
-  // MENA countries — per stack. Country set is the INTERSECTION across all
-  // stacks so every slot shows the same count (apples-to-apples comparison).
-  // Each slot still plots its own stack's adoption rate.
+  // MENA countries — per stack. UNION mode: each slot shows only the MENA
+  // countries that hit the per-stack sample floor FOR THAT STACK. Labels may
+  // differ across slots; this trades apples-to-apples for coverage.
   const menaPerStack = {};
   stackLabels.forEach(lbl => {
     const counts = {};
@@ -3924,17 +4341,11 @@ async function renderGeography() {
     });
     menaPerStack[lbl] = counts;
   });
-  const menaShared = stackLabels.length
-    ? Object.keys(menaPerStack[stackLabels[0]] || {}).filter(c =>
-        stackLabels.every(lbl => (menaPerStack[lbl][c]?.n || 0) >= filters.menaMin))
-    : [];
   buildCompareSlots("compare-mena-countries-stacks", stackLabels, (id, lbl) => {
     const counts = menaPerStack[lbl] || {};
-    const menaStats = menaShared
-      .map(c => {
-        const v = counts[c] || { n: 0, adopted: 0 };
-        return { c, rate: v.n ? v.adopted / v.n * 100 : null, n: v.n };
-      })
+    const menaStats = Object.entries(counts)
+      .filter(([, v]) => v.n >= filters.menaMin)
+      .map(([c, v]) => ({ c, rate: v.n ? v.adopted / v.n * 100 : null, n: v.n, adopted: v.adopted }))
       .sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
     if (!menaStats.length) {
       destroyChart(id);
@@ -3943,7 +4354,7 @@ async function renderGeography() {
         const p = document.createElement("p");
         p.className = "muted";
         p.style.cssText = "text-align:center;padding:1rem;font-size:.85rem";
-        p.textContent = `No MENA countries hit the min ${filters.menaMin} repos in every stack. Lower the "MENA min repos" slider in the sidebar to widen the intersection.`;
+        p.textContent = `No MENA countries hit the min ${filters.menaMin} repos in ${lbl}. Lower the "MENA min repos" slider in the sidebar.`;
         el.parentNode.replaceChild(p, el);
       }
       return;
@@ -3954,7 +4365,7 @@ async function renderGeography() {
         backgroundColor: stackColorForLabel(lbl) + "cc", borderColor: stackColorForLabel(lbl), borderWidth: 1, borderRadius: 3 }],
     }, commonOpts({ indexAxis: "y",
       plugins: { legend: { display: false },
-        title: { display: true, color: th.text, font: { size: 11, weight: "normal" }, text: `${menaStats.length} countries shared across stacks · min ${filters.menaMin} repos each` },
+        title: { display: true, color: th.text, font: { size: 11, weight: "normal" }, text: `${menaStats.length} MENA countries in ${lbl} · min ${filters.menaMin} repos` },
         tooltip: { callbacks: { label: ctx => {
           const s = menaStats[ctx.dataIndex];
           return s.rate == null ? `no data in this stack` : `Rate: ${s.rate.toFixed(1)}% · n=${s.n}`;
@@ -5583,7 +5994,7 @@ async function renderActiveTab() {
   else if (activeTab === "depth")      await renderDepth();
   _tabRenderedVersion[activeTab] = _dataVersion;
   // Attach per-chart PNG download + normalize + info toggles (idempotent).
-  requestAnimationFrame(() => { attachDownloadButtons(); attachNormalizeButtons(); attachInfoButtons(); closeInfoPop(); });
+  requestAnimationFrame(() => { attachDownloadButtons(); attachNormalizeButtons(); attachInfoButtons(); attach3DToggleButtons(); closeInfoPop(); });
 }
 function renderHideClaudeBanner() {
   const host = document.getElementById("compare-dashboard");
@@ -6215,6 +6626,106 @@ function renderPioneerDrawerBody(host, rows, ctx) {
     <div class="gc-drill-section">
       <a class="button" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">Open on GitHub ↗</a>
     </div>`;
+}
+
+function renderCountriesInBucketBody(host, rows, ctx) {
+  const list = (rows || []).slice();
+  if (!list.length) { host.innerHTML = `<div class="gc-drill-empty">No countries in this bucket.</div>`; return; }
+  const th = getTheme();
+  const totalRepos = list.reduce((s, x) => s + x.n, 0);
+  const totalAdopt = list.reduce((s, x) => s + x.adopted, 0);
+  const avgRate = totalRepos ? (totalAdopt / totalRepos * 100) : 0;
+  const top = list.slice(0, 25);
+  const canvasId = "gc-drill-countries-bar";
+
+  const rowHtml = top.map(x => `
+    <div class="gc-drill-fact">
+      <span class="gc-drill-fact-lbl">${_escHtml(x.country)}</span>
+      <span class="gc-drill-fact-val">${x.rate.toFixed(1)}% · n=${x.n.toLocaleString()}</span>
+    </div>`).join("");
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <div class="gc-drill-timeline">
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Countries</span><span class="gc-drill-stat-val">${list.length.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Repos</span><span class="gc-drill-stat-val">${totalRepos.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Bucket adoption</span><span class="gc-drill-stat-val">${avgRate.toFixed(1)}%</span></div>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top countries by sample size (max 25)</h4>
+      <div style="height:${Math.max(220, top.length * 18)}px"><canvas id="${canvasId}"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>All countries in this bucket</h4>
+      <div class="gc-drill-facts">${rowHtml}</div>
+    </div>`;
+
+  _drillMiniChart(canvasId, "bar", {
+    labels: top.map(x => x.country),
+    datasets: [{ label: "Adoption %", data: top.map(x => x.rate),
+      backgroundColor: top.map(x => x.rate >= avgRate ? "#43A047cc" : "#E5393599"),
+      borderWidth: 0, borderRadius: 2 }],
+  }, { responsive: true, maintainAspectRatio: false, indexAxis: "y",
+    plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => {
+        const x = top[c.dataIndex];
+        return `${x.country}: ${x.rate.toFixed(1)}% · n=${x.n.toLocaleString()} (${x.adopted.toLocaleString()} agentic)`;
+      } } } },
+    scales: {
+      x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } },
+      y: { ticks: { color: th.text, font: { size: 10 }, autoSkip: false }, grid: { display: false } },
+    } });
+}
+
+function renderPricingToolsBody(host, rows, ctx) {
+  const list = (rows || []).slice();
+  const pricing = (ctx && ctx.pricing) || "paid";
+  const accent = pricing === "paid" ? "#E53935" : "#43A047";
+  if (!list.length) {
+    host.innerHTML = `<div class="gc-drill-empty">No ${pricing} tools recorded in this bucket.</div>`;
+    return;
+  }
+  const th = getTheme();
+  const totalRepoHits = list.reduce((s, x) => s + x.repos, 0);
+  const top = list.slice(0, 20);
+  const canvasId = "gc-drill-tools-bar";
+
+  const chips = list.map(x =>
+    `<span class="gc-drill-chip">${_escHtml(x.agent)} · ${x.repos.toLocaleString()}</span>`
+  ).join("");
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <div class="gc-drill-timeline">
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Distinct tools</span><span class="gc-drill-stat-val">${list.length.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Repo-tool pairs</span><span class="gc-drill-stat-val">${totalRepoHits.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Leader</span><span class="gc-drill-stat-val">${_escHtml(list[0].agent)}</span></div>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top ${top.length} ${pricing} tools by repo count</h4>
+      <div style="height:${Math.max(220, top.length * 22)}px"><canvas id="${canvasId}"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>All ${pricing} tools detected</h4>
+      <div class="gc-drill-chips">${chips}</div>
+    </div>`;
+
+  _drillMiniChart(canvasId, "bar", {
+    labels: top.map(x => x.agent),
+    datasets: [{ label: "Repos", data: top.map(x => x.repos),
+      backgroundColor: accent + "cc", borderWidth: 0, borderRadius: 2 }],
+  }, { responsive: true, maintainAspectRatio: false, indexAxis: "y",
+    plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => {
+        const x = top[c.dataIndex];
+        return `${x.agent}: ${x.repos.toLocaleString()} repos · ${x.pct.toFixed(1)}% of agentic bucket`;
+      } } } },
+    scales: {
+      x: { ticks: { color: th.text }, grid: { color: th.grid } },
+      y: { ticks: { color: th.text, font: { size: 10 }, autoSkip: false }, grid: { display: false } },
+    } });
 }
 
 function closeDrillDrawer() {
