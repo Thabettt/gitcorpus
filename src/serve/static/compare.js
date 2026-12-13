@@ -1714,6 +1714,9 @@ function commonOpts(overrides) {
     responsive: true,
     maintainAspectRatio: false,
     animation: false,
+    onClick: (event, elements, chart) => {
+      if (typeof _drillOnChartClick === "function") _drillOnChartClick(event, elements, chart);
+    },
     plugins: {
       legend: { labels: { color: th.text, font: { size: 11 } } },
       tooltip: { mode: "index", intersect: false },
@@ -1961,6 +1964,17 @@ function renderAgentDebutsChart(all, stackLabels) {
     borderWidth: 1,
     borderRadius: 3,
     _meta: meta[lbl],
+    _drillRows: agents.map(agent =>
+      all.filter(r =>
+        (r._stack || r.stack) === lbl &&
+        r._lbl === "agentic" &&
+        r._agents.includes(agent) &&
+        r._first_signal_at
+      )
+    ),
+    _drillTitle: idx => `${lbl} — ${agents[idx]}`,
+    _drillSubtitle: idx => `Agentic repos in ${lbl} where ${agents[idx]} was detected`,
+    _drillBody: renderDebutDrawerBody,
   }));
 
   // Clamp X range to the actual data span so the real range isn't compressed
@@ -2003,6 +2017,165 @@ function renderAgentDebutsChart(all, stackLabels) {
         title: { display: true, text: "First-signal date (bar spans earliest → median)", color: th.text },
       },
       y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+// Agent Pioneer Repo — Creation vs First Signal.
+// For each top agent, the pioneer repo in each stack (= the repo with the
+// earliest first_signal_at for that agent). Bar spans that pioneer repo's
+// repo_created_at → its first_signal_at.
+function renderAgentPioneerLagChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-agent-pioneer-lag";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+  const topN = Math.min(filters.topAgents || 8, 10);
+
+  const totals = {};
+  all.forEach(r => {
+    if (r._lbl !== "agentic") return;
+    r._agents.forEach(a => { if (a !== "Generic") totals[a] = (totals[a] || 0) + 1; });
+  });
+  const agents = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, topN).map(([a]) => a);
+  if (!agents.length) { destroyChart(id); return; }
+
+  // meta[stack][i] = { createdMs, signalMs, fullName, gapDays } | null
+  const meta = {};
+  stackLabels.forEach(lbl => {
+    meta[lbl] = agents.map(agent => {
+      const cands = all.filter(r =>
+        (r._stack || r.stack) === lbl &&
+        r._lbl === "agentic" &&
+        r._agents.includes(agent) &&
+        r._first_signal_at &&
+        r._repo_created_at
+      );
+      if (!cands.length) return null;
+      let pioneer = null, bestMs = Infinity;
+      for (const r of cands) {
+        const ms = _msFromIso(r._first_signal_at);
+        if (ms != null && ms < bestMs) { bestMs = ms; pioneer = r; }
+      }
+      if (!pioneer) return null;
+      const signalMs  = _msFromIso(pioneer._first_signal_at);
+      const createdMs = _msFromIso(pioneer._repo_created_at);
+      if (signalMs == null || createdMs == null) return null;
+      const gapDays = Math.round((signalMs - createdMs) / (1000 * 60 * 60 * 24));
+      return { createdMs, signalMs, fullName: (pioneer.full_name || "").trim(), gapDays };
+    });
+  });
+
+  // Dumbbell: one line dataset per (stack, agent) with 2 points (created, signal).
+  // Hollow circle at created, filled circle at signal, thick connector between.
+  const datasets = [];
+  stackLabels.forEach(lbl => {
+    const color = stackColorForLabel(lbl);
+    meta[lbl].forEach((m, i) => {
+      if (!m) return;
+      // Find the actual pioneer repo row to spotlight
+      const pioneerRow = all.find(r =>
+        (r._stack || r.stack) === lbl &&
+        r._lbl === "agentic" &&
+        r._agents.includes(agents[i]) &&
+        (r.full_name || "").trim() === (m.fullName || "")
+      );
+      const spotlight = pioneerRow ? [pioneerRow] : [];
+      datasets.push({
+        label: lbl,
+        type: "line",
+        data: [
+          { x: m.createdMs, y: agents[i] },
+          { x: m.signalMs,  y: agents[i] },
+        ],
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 3,
+        showLine: true,
+        pointRadius: 7,
+        pointHoverRadius: 10,
+        pointBackgroundColor: [th.surface, color],
+        pointBorderColor: color,
+        pointBorderWidth: 2,
+        _meta: m,
+        _stack: lbl,
+        _agent: agents[i],
+        _drillRows: [spotlight, spotlight],
+        _drillTitle: `Pioneer repo — ${agents[i]} in ${lbl}`,
+        _drillSubtitle: `The repo in ${lbl} with the earliest first-signal for ${agents[i]}`,
+        _drillBody: (host, rows) => renderPioneerDrawerBody(host, rows, { stack: lbl, agent: agents[i] }),
+      });
+    });
+  });
+
+  const allTimes = [];
+  stackLabels.forEach(lbl => meta[lbl].forEach(m => { if (m) { allTimes.push(m.createdMs, m.signalMs); } }));
+  let xmin, xmax;
+  if (allTimes.length) {
+    xmin = Math.min(...allTimes);
+    xmax = Math.max(...allTimes);
+    const pad = Math.max((xmax - xmin) * 0.05, 1000 * 60 * 60 * 24 * 30);
+    xmin -= pad; xmax += pad;
+  }
+
+  mkChart(id, "scatter", { datasets }, commonOpts({
+    plugins: {
+      legend: {
+        position: "top",
+        labels: {
+          color: th.text,
+          filter: (item, data) => {
+            const firstIdx = data.datasets.findIndex(d => d.label === item.text);
+            return firstIdx === item.datasetIndex;
+          },
+        },
+        onClick: (e, legendItem, legend) => {
+          const ci = legend.chart;
+          const label = legendItem.text;
+          const matchingIdx = ci.data.datasets
+            .map((d, i) => d.label === label ? i : -1)
+            .filter(i => i >= 0);
+          if (!matchingIdx.length) return;
+          const anyVisible = matchingIdx.some(i => ci.isDatasetVisible(i));
+          matchingIdx.forEach(i => { if (anyVisible) ci.hide(i); else ci.show(i); });
+          ci.update();
+        },
+      },
+      tooltip: {
+        callbacks: {
+          title: () => "",
+          label: ctx => {
+            const ds = ctx.dataset;
+            const m = ds._meta;
+            const which = ctx.dataIndex === 0 ? "◯ repo created" : "● first signal";
+            return [
+              `${ds._stack} — ${ds._agent}  (${which})`,
+              `Pioneer: ${m.fullName || "(unknown)"}`,
+              `Repo created:  ${_fmtDateShort(m.createdMs)}`,
+              `First signal:  ${_fmtDateShort(m.signalMs)}`,
+              `Gap: ${m.gapDays.toLocaleString()} days`,
+            ];
+          },
+        },
+      },
+    },
+    scales: {
+      x: {
+        type: "linear",
+        min: xmin,
+        max: xmax,
+        beginAtZero: false,
+        ticks: { color: th.text, callback: v => _fmtDateShort(v).slice(0, 7) },
+        grid: { color: th.grid },
+        title: { display: true, text: "Pioneer repo: ◯ created  →  ● first signal", color: th.text },
+      },
+      y: {
+        type: "category",
+        labels: agents,
+        offset: true,
+        ticks: { color: th.text },
+        grid: { display: false },
+      },
     },
   }));
 }
@@ -2314,21 +2487,44 @@ function renderKpiGrid(all) {
   const avgChannels = all.reduce((s, r) => s + (r._channels_count || 0), 0) / n;
   const distinctPrimary = new Set(all.filter(r => r._primary_agent).map(r => r._primary_agent)).size;
   const kpis = [
-    { label: "Broad adoption",     value: pct(aiPresent / n),              sub: `${aiPresent.toLocaleString()} of ${n.toLocaleString()} — any named AI-tool trace (<code>agentic_present</code>)` },
-    { label: "Committing cohort",  value: pct(commitAgentic / n),          sub: `${commitAgentic.toLocaleString()} of ${n.toLocaleString()} — AI authored commits (<code>commit_adoption</code>)` },
-    { label: "Repos",              value: n.toLocaleString(),              sub: "in dataset" },
-    { label: "Multi-agent",        value: pct(multiAgent / n),             sub: `${multiAgent.toLocaleString()} repos ≥2 named agents (Generic excluded)` },
-    { label: "Authored commits",   value: pct(authored / n),               sub: `${authored.toLocaleString()} repos with commit_ratio>0` },
-    { label: "Country-tagged",     value: pct(withCountry / n),            sub: `${withCountry.toLocaleString()} repos` },
+    { label: "Broad adoption",     value: pct(aiPresent / n),              sub: `${aiPresent.toLocaleString()} of ${n.toLocaleString()} — any named AI-tool trace (<code>agentic_present</code>)`,
+      drill: { title: "Broad adoption", subtitle: "Repos with any named AI-tool trace (agentic_present)", rows: () => all.filter(r => r._ai_present) } },
+    { label: "Committing cohort",  value: pct(commitAgentic / n),          sub: `${commitAgentic.toLocaleString()} of ${n.toLocaleString()} — AI authored commits (<code>commit_adoption</code>)`,
+      drill: { title: "Committing cohort", subtitle: "Repos with AI-authored commits (commit_adoption = agentic)", rows: () => all.filter(r => r._commit_adoption === "agentic") } },
+    { label: "Repos",              value: n.toLocaleString(),              sub: "in dataset",
+      drill: { title: "All repos", subtitle: "Full filtered dataset", rows: () => all } },
+    { label: "Multi-agent",        value: pct(multiAgent / n),             sub: `${multiAgent.toLocaleString()} repos ≥2 named agents (Generic excluded)`,
+      drill: { title: "Multi-agent repos", subtitle: "Repos with ≥2 named agents (Generic excluded)", rows: () => all.filter(r => r._agent_count_named > 1) } },
+    { label: "Authored commits",   value: pct(authored / n),               sub: `${authored.toLocaleString()} repos with commit_ratio>0`,
+      drill: { title: "Repos with AI-authored commits", subtitle: "commit_ratio > 0", rows: () => all.filter(r => toFloat(r.commit_ratio) > 0) } },
+    { label: "Country-tagged",     value: pct(withCountry / n),            sub: `${withCountry.toLocaleString()} repos`,
+      drill: { title: "Country-tagged repos", subtitle: "Repos with a resolved owner country", rows: () => all.filter(r => r._country) } },
     { label: "Avg channels fired", value: avgChannels.toFixed(1),          sub: "out of 8" },
-    { label: "Agent families",     value: String(distinctPrimary),         sub: "distinct primaries" },
+    { label: "Agent families",     value: String(distinctPrimary),         sub: "distinct primaries",
+      drill: { title: "Agent-family primaries", subtitle: "Repos grouped by primary agent (first row per family shown)", rows: () => all.filter(r => r._primary_agent) } },
   ];
-  host.innerHTML = kpis.map(k => `
-    <div class="compare-kpi">
+  host.innerHTML = kpis.map((k, i) => {
+    const drillable = k.drill ? " gc-drillable" : "";
+    const dataIdx = k.drill ? ` data-drill-idx="${i}" tabindex="0" role="button"` : "";
+    return `
+    <div class="compare-kpi${drillable}"${dataIdx}>
       <p class="compare-kpi-label">${k.label}</p>
       <div class="compare-kpi-value">${k.value}</div>
       <div class="compare-kpi-sub">${k.sub}</div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
+  // Wire KPI clicks
+  host.querySelectorAll(".compare-kpi.gc-drillable").forEach(tile => {
+    const idx = parseInt(tile.dataset.drillIdx, 10);
+    const k = kpis[idx];
+    if (!k || !k.drill) return;
+    const open = () => {
+      const rows = k.drill.rows();
+      openDrillDrawer({ title: k.drill.title, subtitle: k.drill.subtitle, rows, body: renderKpiDrawerBody });
+    };
+    tile.addEventListener("click", open);
+    tile.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
   if (noteHost) {
     noteHost.innerHTML = aiPresent
       ? `<strong>${latentShare.toFixed(1)}% of broad adopters are latent</strong> — tooling set up or evidence of trial, but no AI-authored commits yet (${latent.toLocaleString()} repos). Timeline charts use the committing cohort because latent adopters lack a reliable adoption date.`
@@ -2611,6 +2807,8 @@ async function renderAgents() {
   renderAgentFamiliesTreemap(all);
   await yieldToBrowser();
   renderAgentDebutsChart(all, stackLabels);
+  await yieldToBrowser();
+  renderAgentPioneerLagChart(all, stackLabels);
   setProgress(10, TOTAL);
 }
 
@@ -5729,6 +5927,352 @@ async function handleStackDownload(idx) {
   if (!chosen) return;
   s._lastExportCols = chosen;
   downloadStackAsCSV(s, chosen);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// DRILL-DOWN DRAWER (click any chart element or KPI tile → repo list)
+// ══════════════════════════════════════════════════════════════════════════════
+const DRILL_CAP = 500;
+const DRILL_COLS = [
+  { key: "full_name",         label: "Repo",         isLink: true },
+  { key: "_stack",            label: "Stack" },
+  { key: "_primary_agent",    label: "Primary agent" },
+  { key: "_first_signal_at",  label: "First signal" },
+  { key: "commit_ratio",      label: "Commit ratio", fmt: v => { const n = parseFloat(v); return Number.isFinite(n) ? n.toFixed(3) : ""; } },
+  { key: "agentic_present",   label: "Agentic" },
+];
+let _drillLastRows = [];
+
+function _drillPickVal(row, key) {
+  if (key in row) return row[key];
+  if (key === "_stack") return row._stack || row.stack || "";
+  return "";
+}
+
+function _escHtml(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+let _drillCharts = [];
+function _destroyDrillCharts() {
+  _drillCharts.forEach(c => { try { c.destroy(); } catch (_) {} });
+  _drillCharts = [];
+}
+
+function openDrillDrawer({ title, subtitle, rows, body }) {
+  const drawer = document.getElementById("gc-drill-drawer");
+  const backdrop = document.getElementById("gc-drill-backdrop");
+  const titleEl = document.getElementById("gc-drill-title");
+  const subEl = document.getElementById("gc-drill-subtitle");
+  const bodyEl = document.getElementById("gc-drill-body");
+  const countEl = document.getElementById("gc-drill-count");
+  if (!drawer || !bodyEl) return;
+
+  _destroyDrillCharts();
+  _drillLastRows = rows || [];
+  titleEl.textContent = title || "Repos";
+  subEl.textContent = subtitle || "";
+
+  if (typeof body === "function") {
+    bodyEl.innerHTML = "";
+    body(bodyEl, rows);
+    countEl.textContent = rows && rows.length
+      ? `${rows.length.toLocaleString()} repo${rows.length === 1 ? "" : "s"} behind this slice`
+      : "";
+  } else if (!rows || !rows.length) {
+    bodyEl.innerHTML = `<div class="gc-drill-empty">No repos matched this slice.</div>`;
+    countEl.textContent = "0 repos";
+  } else {
+    const shown = rows.slice(0, DRILL_CAP);
+    const head = `<tr>${DRILL_COLS.map(c => `<th>${_escHtml(c.label)}</th>`).join("")}</tr>`;
+    const bodyRows = shown.map(r => {
+      const tds = DRILL_COLS.map(c => {
+        const raw = _drillPickVal(r, c.key);
+        const v = c.fmt ? c.fmt(raw) : (raw == null ? "" : String(raw));
+        if (c.isLink && v) {
+          return `<td><a href="https://github.com/${_escHtml(v)}" target="_blank" rel="noopener">${_escHtml(v)}</a></td>`;
+        }
+        return `<td>${_escHtml(v)}</td>`;
+      }).join("");
+      return `<tr>${tds}</tr>`;
+    }).join("");
+    const more = rows.length > DRILL_CAP
+      ? `<div class="gc-drill-more">+ ${(rows.length - DRILL_CAP).toLocaleString()} more rows not shown — use Download CSV for the full set</div>`
+      : "";
+    bodyEl.innerHTML = `<table><thead>${head}</thead><tbody>${bodyRows}</tbody></table>${more}`;
+    countEl.textContent = `${rows.length.toLocaleString()} repo${rows.length === 1 ? "" : "s"}` +
+      (rows.length > DRILL_CAP ? ` (showing first ${DRILL_CAP.toLocaleString()})` : "");
+  }
+
+  backdrop.hidden = false;
+  drawer.hidden = false;
+  drawer.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => drawer.setAttribute("aria-hidden", "false"));
+}
+
+// ── Drawer body renderers ────────────────────────────────────────────────────
+function _drillMiniChart(canvasId, type, data, options) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || typeof Chart === "undefined") return;
+  const c = new Chart(canvas, { type, data, options });
+  _drillCharts.push(c);
+}
+
+function _drillRepoCard(r) {
+  const fn = (r.full_name || "").trim();
+  const commits = parseFloat(r.commits);
+  const cr = parseFloat(r.commit_ratio);
+  const agents = (r._agents || []).slice(0, 3).join(", ");
+  return `<a class="gc-drill-card" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">
+    <div class="gc-drill-card-name">${_escHtml(fn)}</div>
+    <div class="gc-drill-card-meta">
+      <span>${_escHtml(r._stack || r.stack || "")}</span>
+      ${Number.isFinite(commits) ? `<span>${commits.toLocaleString()} commits</span>` : ""}
+      ${Number.isFinite(cr) ? `<span>${(cr * 100).toFixed(1)}% AI-authored</span>` : ""}
+      ${r._first_signal_at ? `<span>signal ${_escHtml(r._first_signal_at.slice(0,10))}</span>` : ""}
+    </div>
+    ${agents ? `<div class="gc-drill-card-agents">${_escHtml(agents)}</div>` : ""}
+  </a>`;
+}
+
+function renderKpiDrawerBody(host, rows) {
+  if (!rows || !rows.length) {
+    host.innerHTML = `<div class="gc-drill-empty">No repos matched this slice.</div>`;
+    return;
+  }
+  // Group by stack
+  const byStack = {};
+  rows.forEach(r => { const s = r._stack || r.stack || "?"; byStack[s] = (byStack[s] || 0) + 1; });
+  const stackLabels = Object.keys(byStack).sort((a, b) => byStack[b] - byStack[a]);
+  // Top primary agent
+  const byAgent = {};
+  rows.forEach(r => { if (r._primary_agent) byAgent[r._primary_agent] = (byAgent[r._primary_agent] || 0) + 1; });
+  const topAgents = Object.entries(byAgent).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  // Quarterly histogram of first_signal_at
+  const byQuarter = {};
+  rows.forEach(r => { const q = _quarterKey(r._first_signal_at); if (q) byQuarter[q] = (byQuarter[q] || 0) + 1; });
+  const quarters = Object.keys(byQuarter).sort();
+  // Top 20 repos by commits
+  const topRepos = rows.slice().sort((a, b) => (parseFloat(b.commits) || 0) - (parseFloat(a.commits) || 0)).slice(0, 20);
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <h4>By stack</h4>
+      <div class="gc-drill-canvas-wrap" style="height:180px"><canvas id="gc-drill-mc-stack"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top primary agents</h4>
+      <div class="gc-drill-canvas-wrap" style="height:${Math.max(120, topAgents.length * 28)}px"><canvas id="gc-drill-mc-agents"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>First signal — by quarter</h4>
+      <div class="gc-drill-canvas-wrap" style="height:160px"><canvas id="gc-drill-mc-time"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top 20 repos by commits <span class="muted">(click to open on GitHub)</span></h4>
+      <div class="gc-drill-cards">${topRepos.map(_drillRepoCard).join("")}</div>
+    </div>`;
+
+  const th = getTheme();
+  _drillMiniChart("gc-drill-mc-stack", "doughnut", {
+    labels: stackLabels,
+    datasets: [{ data: stackLabels.map(l => byStack[l]), backgroundColor: stackLabels.map(l => stackColorForLabel(l)), borderWidth: 0 }],
+  }, { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right", labels: { color: th.text, font: { size: 11 } } } } });
+
+  if (topAgents.length) {
+    _drillMiniChart("gc-drill-mc-agents", "bar", {
+      labels: topAgents.map(([a]) => a),
+      datasets: [{ data: topAgents.map(([,n]) => n), backgroundColor: "#1d3557cc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } });
+  }
+
+  if (quarters.length) {
+    _drillMiniChart("gc-drill-mc-time", "bar", {
+      labels: quarters,
+      datasets: [{ data: quarters.map(q => byQuarter[q]), backgroundColor: "#457b9dcc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text, maxRotation: 45 }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { color: th.grid } } } });
+  }
+}
+
+function renderDebutDrawerBody(host, rows, ctx) {
+  if (!rows || !rows.length) {
+    host.innerHTML = `<div class="gc-drill-empty">No agentic repos matched this slice.</div>`;
+    return;
+  }
+  const times = rows.map(r => _msFromIso(r._first_signal_at)).filter(v => v != null);
+  const [p0, p10, p50] = _percentilesOf(times, [0, 10, 50]);
+  // Earliest 10 pioneers
+  const pioneers = rows.slice().filter(r => r._first_signal_at).sort((a, b) => a._first_signal_at.localeCompare(b._first_signal_at)).slice(0, 10);
+  // Channels fired counts
+  const byChannel = {};
+  rows.forEach(r => (r._channels_fired || []).forEach(c => { if (c) byChannel[c] = (byChannel[c] || 0) + 1; }));
+  const chanRows = Object.entries(byChannel).sort((a, b) => b[1] - a[1]);
+  // Top 5 countries
+  const byCountry = {};
+  rows.forEach(r => { if (r._country) byCountry[r._country] = (byCountry[r._country] || 0) + 1; });
+  const topCountries = Object.entries(byCountry).sort((a, b) => b[1] - a[1]).slice(0, 5);
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <h4>Adoption timeline (${rows.length.toLocaleString()} repos)</h4>
+      <div class="gc-drill-timeline">
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">P0 earliest</span><span class="gc-drill-stat-val">${_fmtDateShort(p0)}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">P10</span><span class="gc-drill-stat-val">${_fmtDateShort(p10)}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Median (P50)</span><span class="gc-drill-stat-val">${_fmtDateShort(p50)}</span></div>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Earliest 10 pioneers</h4>
+      <div class="gc-drill-cards">${pioneers.map(_drillRepoCard).join("")}</div>
+    </div>
+    ${chanRows.length ? `<div class="gc-drill-section">
+      <h4>Detection channels fired</h4>
+      <div class="gc-drill-canvas-wrap" style="height:${Math.max(120, chanRows.length * 26)}px"><canvas id="gc-drill-mc-chan"></canvas></div>
+    </div>` : ""}
+    ${topCountries.length ? `<div class="gc-drill-section">
+      <h4>Top 5 countries</h4>
+      <div class="gc-drill-canvas-wrap" style="height:${Math.max(120, topCountries.length * 28)}px"><canvas id="gc-drill-mc-country"></canvas></div>
+    </div>` : ""}`;
+
+  const th = getTheme();
+  if (chanRows.length) {
+    _drillMiniChart("gc-drill-mc-chan", "bar", {
+      labels: chanRows.map(([c]) => c),
+      datasets: [{ data: chanRows.map(([,n]) => n), backgroundColor: "#2a9d8fcc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } });
+  }
+  if (topCountries.length) {
+    _drillMiniChart("gc-drill-mc-country", "bar", {
+      labels: topCountries.map(([c]) => c),
+      datasets: [{ data: topCountries.map(([,n]) => n), backgroundColor: "#e9c46acc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } });
+  }
+}
+
+function renderPioneerDrawerBody(host, rows, ctx) {
+  const r = (rows && rows[0]) || null;
+  if (!r) { host.innerHTML = `<div class="gc-drill-empty">Pioneer repo not found.</div>`; return; }
+  const fn = (r.full_name || "").trim();
+  const createdMs = _msFromIso(r._repo_created_at);
+  const signalMs  = _msFromIso(r._first_signal_at);
+  const gapDays   = (createdMs != null && signalMs != null) ? Math.round((signalMs - createdMs) / 86400000) : null;
+  const commits = parseFloat(r.commits);
+  const stars   = parseFloat(r.stars);
+  const sizeKb  = parseFloat(r.size_kb);
+  const cr      = parseFloat(r.commit_ratio);
+  const agents  = (r._agents || []).filter(a => a !== "Generic");
+  const channels = (r._channels_fired || []).filter(Boolean);
+  const cats    = (r._categories || []).filter(Boolean);
+  const fws     = (r._frameworks || []).filter(Boolean);
+
+  const factCell = (lbl, val) => `<div class="gc-drill-fact"><span class="gc-drill-fact-lbl">${lbl}</span><span class="gc-drill-fact-val">${val}</span></div>`;
+  const chip = s => `<span class="gc-drill-chip">${_escHtml(s)}</span>`;
+
+  host.innerHTML = `
+    <div class="gc-drill-hero">
+      <a class="gc-drill-hero-title" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">${_escHtml(fn)} ↗</a>
+      <div class="gc-drill-hero-ctx">${_escHtml((ctx && ctx.stack) || r._stack || r.stack || "")} ${ctx && ctx.agent ? "— " + _escHtml(ctx.agent) : ""}</div>
+    </div>
+    <div class="gc-drill-dates">
+      <div class="gc-drill-date-tile">
+        <span class="gc-drill-date-lbl">Repo created</span>
+        <span class="gc-drill-date-val">${_fmtDateShort(createdMs)}</span>
+      </div>
+      <div class="gc-drill-gap">${gapDays != null ? `Gap: <strong>${gapDays.toLocaleString()} days</strong>` : ""}</div>
+      <div class="gc-drill-date-tile">
+        <span class="gc-drill-date-lbl">First signal</span>
+        <span class="gc-drill-date-val">${_fmtDateShort(signalMs)}</span>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Repo facts</h4>
+      <div class="gc-drill-facts">
+        ${factCell("Stars", Number.isFinite(stars) ? stars.toLocaleString() : "—")}
+        ${factCell("Commits", Number.isFinite(commits) ? commits.toLocaleString() : "—")}
+        ${factCell("Size (KB)", Number.isFinite(sizeKb) ? sizeKb.toLocaleString() : "—")}
+        ${factCell("Country", _escHtml(r._country || "—"))}
+        ${factCell("License", _escHtml(r._license_spdx || "—"))}
+        ${factCell("Commit ratio", Number.isFinite(cr) ? (cr * 100).toFixed(1) + "%" : "—")}
+        ${factCell("Archived", r._is_archived ? "Yes" : "No")}
+        ${factCell("Active &lt;90d", r._is_active_90d ? "Yes" : "No")}
+        ${factCell("AGENTS.md", r._has_agents_md ? "Yes" : "No")}
+      </div>
+    </div>
+    ${agents.length ? `<div class="gc-drill-section">
+      <h4>Agents detected</h4>
+      <div class="gc-drill-chips">${agents.map(chip).join("")}</div>
+    </div>` : ""}
+    ${channels.length ? `<div class="gc-drill-section">
+      <h4>Channels fired</h4>
+      <div class="gc-drill-chips">${channels.map(chip).join("")}</div>
+    </div>` : ""}
+    ${(cats.length || fws.length) ? `<div class="gc-drill-section">
+      <h4>Scope / frameworks</h4>
+      <div class="gc-drill-chips">${[...cats, ...fws].map(chip).join("")}</div>
+    </div>` : ""}
+    <div class="gc-drill-section">
+      <a class="button" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">Open on GitHub ↗</a>
+    </div>`;
+}
+
+function closeDrillDrawer() {
+  const drawer = document.getElementById("gc-drill-drawer");
+  const backdrop = document.getElementById("gc-drill-backdrop");
+  if (!drawer) return;
+  drawer.setAttribute("aria-hidden", "true");
+  drawer.hidden = true;
+  if (backdrop) backdrop.hidden = true;
+}
+
+function _drillDownloadCSV() {
+  if (!_drillLastRows.length) return;
+  const cols = Array.from(new Set(_drillLastRows.flatMap(r => Object.keys(r))))
+    .filter(k => !k.startsWith("_"));
+  const data = _drillLastRows.map(r => cols.map(c => r[c] == null ? "" : r[c]));
+  const csv = (typeof Papa !== "undefined" && Papa.unparse)
+    ? Papa.unparse({ fields: cols, data })
+    : [cols.join(","), ...data.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `drill_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+(function wireDrill() {
+  document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("gc-drill-close")?.addEventListener("click", closeDrillDrawer);
+    document.getElementById("gc-drill-backdrop")?.addEventListener("click", closeDrillDrawer);
+    document.getElementById("gc-drill-download")?.addEventListener("click", _drillDownloadCSV);
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        const drawer = document.getElementById("gc-drill-drawer");
+        if (drawer && !drawer.hidden) closeDrillDrawer();
+      }
+    });
+  });
+})();
+
+// Shared Chart.js onClick: looks up dataset._drillRows[index] and opens drawer.
+function _drillOnChartClick(event, elements, chart) {
+  if (!elements || !elements.length) return;
+  const el = elements[0];
+  const ds = chart.data.datasets[el.datasetIndex];
+  if (!ds || !ds._drillRows) return;
+  const rows = ds._drillRows[el.index];
+  if (!rows) return;
+  const title = (typeof ds._drillTitle === "function")
+    ? ds._drillTitle(el.index, chart)
+    : (ds._drillTitle || ds.label || "Repos");
+  const subtitle = (typeof ds._drillSubtitle === "function")
+    ? ds._drillSubtitle(el.index, chart)
+    : (ds._drillSubtitle || "");
+  const body = ds._drillBody;
+  openDrillDrawer({ title, subtitle, rows, body });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
