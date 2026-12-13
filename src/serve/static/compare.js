@@ -330,7 +330,7 @@ async function idbGet() {
 }
 const _HAS_STACKS_KEY = "gc_compare_has_stacks";
 function persistStacks() {
-  const payload = stacks.map(s => ({ filename: s.filename, label: s.label, rows: s.rows }));
+  const payload = stacks.map(s => ({ filename: s.filename, label: s.label, rows: s.rows, source: s.source, runId: s.runId }));
   idbPut(payload);
   try {
     if (payload.length) localStorage.setItem(_HAS_STACKS_KEY, "1");
@@ -342,7 +342,7 @@ async function hydrateStacks() {
   if (Array.isArray(payload)) {
     for (const s of payload) {
       if (!s || !Array.isArray(s.rows) || !s.rows.length) continue;
-      stacks.push({ filename: s.filename, label: s.label, rows: s.rows, enriched: s.rows.map(enrichRow) });
+      stacks.push({ filename: s.filename, label: s.label, rows: s.rows, enriched: s.rows.map(enrichRow), source: s.source, runId: s.runId });
     }
   }
   // Consume a one-shot "pending" upload (from Open in Compare stacks)
@@ -1233,6 +1233,18 @@ const CHART_INFO = {
     howTo: "Taller bar = more repos showed that type of evidence. Compare which signals are strong versus weak per stack.",
     why: "AI leaves different footprints in different stacks. Shows where the proof of AI usage actually lives.",
   },
+  "chart-agents-md-exclusion": {
+    title: "AGENTS.md Exclusion Impact",
+    what: "How much the current adoption rate would grow if repos whose ONLY AI signal is a shared AGENTS.md marker were counted in.",
+    howTo: "Dark bar = adoption rate as reported. Light extension = extra repos added back if the AGENTS.md-only exclusion were lifted.",
+    why: "AGENTS.md is a generic prompt file that can live in any repo without proof an agent was used. The chart shows how conservative the main rate is.",
+  },
+  "chart-intensity-distribution": {
+    title: "Adoption Intensity Distribution",
+    what: "Among AI-using repos in each stack, how much of their recent code is actually written by AI.",
+    howTo: "Each bar shows a percentile range: thick = middle half of repos (P25–P75), thin whiskers = P10–P90. A high bar means AI writes a lot of the code.",
+    why: "Separates stacks where AI is a light assistant from stacks where AI does most of the coding.",
+  },
   // ── Agents ─────────────────────────────────────────────────────────────
   "compare-agent-lifecycle-stacks": {
     title: "Agent Lifecycle Funnel",
@@ -1288,6 +1300,18 @@ const CHART_INFO = {
     howTo: "Bigger rectangle = more repos use that tool. Tile color = pricing category (Free / Pay-per-use / Subscription / Unknown).",
     why: "One picture that shows both which tools are popular AND whether they are free or paid.",
   },
+  "chart-agent-debuts": {
+    title: "Agent Debut Timeline",
+    what: "For each top AI tool in each stack, when did it first show up — the earliest repo (P0) and the typical arrival time (median P50).",
+    howTo: "Each horizontal bar spans from P0 (first-ever appearance) to P50 (half of its repos had adopted by this date). A short bar = adoption came in a sudden wave; a long bar = slow diffusion.",
+    why: "Separates tools that spread like wildfire from ones that trickled in gradually.",
+  },
+  "chart-agent-pioneer-lag": {
+    title: "Agent Pioneer Repo — Creation vs First Signal",
+    what: "For each top agent in each stack, the one 'pioneer' repo with the earliest-ever first signal. Shows both its creation date (hollow dot) and its first-signal date (filled dot).",
+    howTo: "A long line between the two dots = the agent arrived long after the repo was born (retrofit). A short line = agent arrived at or near repo birth (greenfield). Click a dumbbell to open the pioneer repo's details.",
+    why: "Spots the 'patient zero' of each tool in each stack — useful for provenance questions and retrofit-vs-greenfield storytelling.",
+  },
   "chart-adoption-per-agent": {
     title: "Adoption Depth per Agent",
     what: "For each popular AI tool, the share of its users who use it deeply (not just trying it out).",
@@ -1318,6 +1342,18 @@ const CHART_INFO = {
     what: "How well we identified each repo's country from owner data.",
     howTo: "Big bars = we were able to pin down the country. Small bars = we couldn't tell where the repo is from.",
     why: "Tells you how reliable the geographic charts are for this stack before you trust them.",
+  },
+  "chart-country-transparency": {
+    title: "Country Transparency per Stack",
+    what: "Per country, what share of owners openly declared their location (strong signal) versus those only inferred weakly (e.g. from a blog TLD or timezone).",
+    howTo: "Top of each bar = strong declarations (flag, country name, ISO code). Bottom = weaker inferences. Pick a stack from the dropdown to filter.",
+    why: "High-transparency countries give more trustworthy adoption numbers; low-transparency ones warrant caution.",
+  },
+  "chart-country-top5-strong": {
+    title: "Top 5 Countries — Strong Location Share",
+    what: "The five countries where owners most openly declare their location (flag, country name, ISO code, or named city).",
+    howTo: "Taller bar = higher share of declarations are 'strong' (vs. inferred). Pick a stack to see its leaderboard; 'All stacks' pools across the corpus.",
+    why: "These countries deliver the cleanest geographic adoption signal. Perfect for anchoring country-level stories.",
   },
   "chart-world-regions": {
     title: "Adoption by World Region",
@@ -1458,6 +1494,12 @@ const CHART_INFO = {
     howTo: "Peaks = months where lots of new repos from that country adopted AI.",
     why: "Spots acceleration events or news-driven adoption spikes.",
   },
+  "chart-creation-cohorts": {
+    title: "Adoption by Creation Cohort",
+    what: "Groups repos by the quarter they were first created on GitHub, then shows what share of each quarter's repos ended up using AI.",
+    howTo: "Each bar is one creation quarter. Taller bar = that cohort adopted AI more. Quarters with fewer than 20 repos per stack are skipped.",
+    why: "Separates 'born agentic' repos (recent quarters) from older ones retrofitted with AI later.",
+  },
   // ── Size ───────────────────────────────────────────────────────────────
   "chart-size-tertile": {
     title: "Adoption Rate by Stars Tertile",
@@ -1501,6 +1543,18 @@ const CHART_INFO = {
     what: "AI adoption rate per framework hint (Django, Spring, React, etc.).",
     howTo: "Taller bar = repos using that framework adopt AI more. Frameworks with fewer than 5 repos are hidden.",
     why: "Shows whether AI adoption depends on which framework a repo uses.",
+  },
+  "compare-framework-dotplot-stacks": {
+    title: "Framework Adoption vs Sample Size",
+    what: "Same adoption-by-framework story, but each framework is a dot whose size shows how many repos it represents. JS/TS only.",
+    howTo: "X-axis = adoption rate. Bigger dot = more repos, so more trustworthy. The dashed line is the stack's overall adoption rate — dots to the right of it beat the average.",
+    why: "Keeps sample-size weight visible so you don't overweight a 5-repo framework that happens to show 100% adoption.",
+  },
+  "chart-license-adoption": {
+    title: "Adoption Rate by License",
+    what: "AI adoption rate split by what open-source license the repo uses (MIT, Apache-2.0, Copyleft, etc.).",
+    howTo: "Taller bar = that license community adopts AI more. Bars hidden when fewer than 30 repos per stack × license.",
+    why: "Tells you whether permissive-licence repos lean into AI more than copyleft ones, or whether license has no effect.",
   },
   "chart-agent-market-share": {
     title: "Agent Market Share Over Time",
@@ -1674,6 +1728,320 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// ── 3D toggle registry ──────────────────────────────────────────────────────
+// Lets specific 2D Chart.js charts expose a "3D" pill that swaps the canvas
+// for a Plotly 3D rendering in-place, with a chart-local loader.
+const _3D_RENDERERS = {}; // canvasId -> async function(hostDiv, chartJsInstance)
+const _3D_STATE     = {}; // canvasId -> { active: bool, hostDiv, rendered: bool }
+
+function register3DRenderer(canvasId, fn) { _3D_RENDERERS[canvasId] = fn; }
+
+function attach3DToggleButtons() {
+  Object.keys(_3D_RENDERERS).forEach(canvasId => {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const card = canvas.closest(".compare-chart-card");
+    if (!card) return;
+    const heading = card.querySelector("h3, h4");
+    if (!heading) return;
+    if (heading.querySelector(".compare-3d-btn")) return;
+    const btn = document.createElement("button");
+    btn.className = "compare-3d-btn";
+    btn.type = "button";
+    btn.title = "Toggle 3D view";
+    btn.setAttribute("aria-label", "Toggle 3D view");
+    btn.textContent = "3D";
+    btn.dataset.canvasId = canvasId;
+    btn.addEventListener("click", ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      toggle3D(canvasId, btn);
+    });
+    heading.appendChild(btn);
+  });
+}
+
+function toggle3D(canvasId, btn) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const wrap = canvas.closest(".compare-chart-wrap");
+  if (!wrap) return;
+  const state = _3D_STATE[canvasId] || (_3D_STATE[canvasId] = { active: false, rendered: false });
+
+  if (state.active) {
+    // Back to 2D: hide plotly, show canvas.
+    if (state.hostDiv) state.hostDiv.style.display = "none";
+    canvas.style.display = "";
+    btn.classList.remove("active");
+    btn.textContent = "3D";
+    state.active = false;
+    return;
+  }
+
+  // Switching to 3D: show chart-local spinner, then render.
+  const loader = document.createElement("div");
+  loader.className = "compare-3d-loader";
+  loader.textContent = "Rendering 3D…";
+  wrap.appendChild(loader);
+  canvas.style.display = "none";
+  btn.classList.add("active");
+  btn.textContent = "2D";
+  state.active = true;
+
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    try {
+      if (!state.hostDiv) {
+        state.hostDiv = document.createElement("div");
+        state.hostDiv.className = "compare-chart-3d-host";
+        state.hostDiv.id = canvasId + "-3d";
+        wrap.appendChild(state.hostDiv);
+      }
+      state.hostDiv.style.display = "";
+      if (!state.rendered) {
+        const chartJs = charts[canvasId];
+        await _3D_RENDERERS[canvasId](state.hostDiv, chartJs);
+        state.rendered = true;
+      } else if (typeof state.resize === "function") {
+        state.resize();
+      } else if (typeof Plotly !== "undefined" && state.hostDiv && state.hostDiv._plotly) {
+        Plotly.Plots.resize(state.hostDiv);
+      }
+    } catch (e) {
+      console.error("3D render failed:", e);
+      state.hostDiv && (state.hostDiv.innerHTML = `<div class="muted" style="padding:1rem;text-align:center">3D render failed: ${_escHtml(String(e.message || e))}</div>`);
+    } finally {
+      loader.remove();
+    }
+  }));
+}
+
+// Build 12 mesh3d triangles for a rectangular prism (bar) centered at (cx, cy)
+// with half-width hw, going from z=0 to z=h.
+function _bar3dPrism(cx, cy, h, hw, color) {
+  const x = [cx-hw, cx+hw, cx+hw, cx-hw, cx-hw, cx+hw, cx+hw, cx-hw];
+  const y = [cy-hw, cy-hw, cy+hw, cy+hw, cy-hw, cy-hw, cy+hw, cy+hw];
+  const z = [0, 0, 0, 0, h, h, h, h];
+  // 6 faces × 2 triangles each = 12 triangles
+  const i = [0,0,  4,4,  0,0,  1,1,  2,2,  3,3];
+  const j = [1,2,  6,7,  1,5,  2,6,  3,7,  0,4];
+  const k = [2,3,  5,6,  5,4,  6,5,  7,6,  4,7];
+  return { type: "mesh3d", x, y, z, i, j, k, color, opacity: 0.92, flatshading: true, hoverinfo: "skip" };
+}
+
+async function render3DIncomeByStack(host, chartJsInstance) {
+  if (typeof Plotly === "undefined") throw new Error("Plotly not loaded");
+  if (!chartJsInstance) throw new Error("source chart missing");
+  const labels   = chartJsInstance.data.labels || [];          // income tiers
+  const datasets = chartJsInstance.data.datasets || [];        // one per stack
+  const stacks   = datasets.map(d => d.label || "");
+  const th = getTheme();
+  const dark = (document.documentElement.getAttribute("data-theme") || "").toLowerCase() === "dark";
+  const paper = dark ? "#1a1a1a" : "#fffdf8";
+  const grid  = dark ? "#333"    : "#d8d4c7";
+
+  const hw = 0.33;
+  const traces = [];
+  // Also a scatter3d layer to carry per-bar hover info (anchor at bar top).
+  const hoverX = [], hoverY = [], hoverZ = [], hoverText = [];
+
+  datasets.forEach((d, iy) => {
+    const color = typeof d.backgroundColor === "string" ? d.backgroundColor.replace(/cc$/i, "") : "#1565C0";
+    (d.data || []).forEach((v, ix) => {
+      if (v == null) return;
+      const n = (d._n && d._n[ix]) || 0;
+      traces.push(_bar3dPrism(ix, iy, v, hw, color));
+      hoverX.push(ix); hoverY.push(iy); hoverZ.push(v);
+      hoverText.push(`<b>${d.label}</b><br>${labels[ix]}<br>Adoption: ${v.toFixed(1)}%<br>n=${n.toLocaleString()}`);
+    });
+  });
+  if (hoverX.length) {
+    traces.push({
+      type: "scatter3d", mode: "markers",
+      x: hoverX, y: hoverY, z: hoverZ,
+      marker: { size: 6, color: "rgba(0,0,0,0)" },
+      text: hoverText, hovertemplate: "%{text}<extra></extra>",
+      showlegend: false,
+    });
+  }
+
+  const layout = {
+    paper_bgcolor: paper,
+    plot_bgcolor:  paper,
+    margin: { l: 0, r: 0, b: 0, t: 10 },
+    font: { color: th.text, size: 11 },
+    showlegend: false,
+    scene: {
+      xaxis: { title: { text: "Income tier" }, tickmode: "array", tickvals: labels.map((_, i) => i), ticktext: labels, gridcolor: grid, color: th.text, range: [-0.6, labels.length - 0.4] },
+      yaxis: { title: { text: "Stack" },        tickmode: "array", tickvals: stacks.map((_, i) => i), ticktext: stacks,  gridcolor: grid, color: th.text, range: [-0.6, stacks.length - 0.4] },
+      zaxis: { title: { text: "Adoption rate (%)" }, gridcolor: grid, color: th.text, range: [0, 100] },
+      camera: { eye: { x: 1.9, y: -1.7, z: 1.1 } },
+      aspectratio: { x: 1.0, y: 1.0, z: 0.9 },
+    },
+  };
+  await Plotly.newPlot(host, traces, layout, { displaylogo: false, responsive: true, modeBarButtonsToRemove: ["pan3d", "resetCameraLastSave3d"] });
+  host._plotly = true;
+  const st = _3D_STATE["chart-income-group"];
+  if (st) st.resize = () => Plotly.Plots.resize(host);
+}
+
+register3DRenderer("chart-income-group", render3DIncomeByStack);
+
+// ── 3D pioneer dumbbells (ECharts + echarts-gl) ────────────────────────────
+// X=time (creation → first signal), Y=agent, Z=stack.
+// Each (stack, agent) → one line3D segment with hollow created endpoint and
+// filled signal endpoint. Rendered with ECharts rather than Plotly: better
+// categorical 3D axes and less distortion on dumbbell shapes.
+async function render3DAgentPioneerLag(host, chartJsInstance) {
+  if (typeof echarts === "undefined") throw new Error("ECharts not loaded");
+  if (!chartJsInstance) throw new Error("source chart missing");
+  const datasets = chartJsInstance.data.datasets || [];
+  if (!datasets.length) throw new Error("no pioneer data");
+
+  const th = getTheme();
+  const dark = (document.documentElement.getAttribute("data-theme") || "").toLowerCase() === "dark";
+  const paper = dark ? "#1a1a1a" : "#fffdf8";
+  const grid  = dark ? "#333"    : "#d8d4c7";
+
+  // Collect unique agents (Y) and stacks (Z) preserving the Chart.js order.
+  const yLabels = chartJsInstance.data?.labels ||
+                  chartJsInstance.options?.scales?.y?.labels || [];
+  const agents = Array.from(new Set(datasets.map(d => d._agent))).filter(Boolean);
+  const agentOrder = yLabels.length ? yLabels.filter(a => agents.includes(a)) : agents;
+  const stackOrder = [];
+  datasets.forEach(d => { if (d._stack && !stackOrder.includes(d._stack)) stackOrder.push(d._stack); });
+
+  // Build endpoint scatter pools + one line3D series per dumbbell.
+  const createdPts = []; // [tCreated, agentIdx, stackIdx, meta…]
+  const signalPts  = [];
+  const lineSeries = [];
+  datasets.forEach(d => {
+    const m = d._meta; if (!m) return;
+    const ai = agentOrder.indexOf(d._agent);
+    const si = stackOrder.indexOf(d._stack);
+    if (ai < 0 || si < 0) return;
+    const color = (typeof d.borderColor === "string") ? d.borderColor : "#1565C0";
+    createdPts.push({ value: [m.createdMs, ai, si], _color: color,
+                      _stack: d._stack, _agent: d._agent, _meta: m, _which: "created" });
+    signalPts.push({ value: [m.signalMs, ai, si], _color: color,
+                     _stack: d._stack, _agent: d._agent, _meta: m, _which: "signal" });
+    lineSeries.push({
+      type: "line3D",
+      coordinateSystem: "cartesian3D",
+      data: [[m.createdMs, ai, si], [m.signalMs, ai, si]],
+      lineStyle: { color, width: 4, opacity: 0.9 },
+      silent: true,
+    });
+  });
+
+  // Hollow created-markers + filled signal-markers (tooltip-enabled).
+  const hoverFmt = (p) => {
+    const m = p.data && p.data._meta;
+    if (!m) return "";
+    const which = p.data._which === "created" ? "◯ repo created" : "● first signal";
+    return [
+      `<b>${p.data._stack} — ${p.data._agent}</b>  (${which})`,
+      `Pioneer: ${m.fullName || "(unknown)"}`,
+      `Repo created: ${_fmtDateShort(m.createdMs)}`,
+      `First signal: ${_fmtDateShort(m.signalMs)}`,
+      `Gap: ${m.gapDays.toLocaleString()} days`,
+    ].join("<br>");
+  };
+
+  const scatterCreated = {
+    type: "scatter3D",
+    coordinateSystem: "cartesian3D",
+    data: createdPts,
+    symbolSize: 10,
+    itemStyle: {
+      color: (params) => paper,
+      borderColor: (params) => params.data._color,
+      borderWidth: 2,
+      opacity: 1,
+    },
+  };
+  const scatterSignal = {
+    type: "scatter3D",
+    coordinateSystem: "cartesian3D",
+    data: signalPts,
+    symbolSize: 12,
+    itemStyle: {
+      color: (params) => params.data._color,
+      opacity: 1,
+    },
+  };
+
+  const allTimes = createdPts.concat(signalPts).map(p => p.value[0]);
+  const xmin = Math.min(...allTimes), xmax = Math.max(...allTimes);
+  const pad = Math.max((xmax - xmin) * 0.05, 1000 * 60 * 60 * 24 * 30);
+
+  const option = {
+    backgroundColor: paper,
+    textStyle: { color: th.text },
+    tooltip: {
+      show: true,
+      backgroundColor: dark ? "#111" : "#fff",
+      borderColor: grid,
+      textStyle: { color: th.text, fontSize: 12 },
+      formatter: hoverFmt,
+    },
+    xAxis3D: {
+      type: "value",
+      min: xmin - pad,
+      max: xmax + pad,
+      name: "Time",
+      nameTextStyle: { color: th.text },
+      axisLabel: { color: th.text, formatter: (v) => _fmtDateShort(v).slice(0, 7) },
+      axisLine:  { lineStyle: { color: grid } },
+      splitLine: { lineStyle: { color: grid } },
+    },
+    yAxis3D: {
+      type: "category",
+      data: agentOrder,
+      name: "Agent",
+      nameTextStyle: { color: th.text },
+      axisLabel: { color: th.text },
+      axisLine:  { lineStyle: { color: grid } },
+      splitLine: { lineStyle: { color: grid } },
+    },
+    zAxis3D: {
+      type: "category",
+      data: stackOrder,
+      name: "Stack",
+      nameTextStyle: { color: th.text },
+      axisLabel: { color: th.text },
+      axisLine:  { lineStyle: { color: grid } },
+      splitLine: { lineStyle: { color: grid } },
+    },
+    grid3D: {
+      boxWidth: 140,
+      boxDepth: 80,
+      boxHeight: 80,
+      viewControl: {
+        projection: "perspective",
+        alpha: 18,
+        beta: 40,
+        distance: 220,
+        autoRotate: false,
+      },
+      light: {
+        main: { intensity: 1.0, shadow: false },
+        ambient: { intensity: 0.5 },
+      },
+      environment: paper,
+      axisPointer: { lineStyle: { color: grid } },
+    },
+    series: [...lineSeries, scatterCreated, scatterSignal],
+  };
+
+  host.style.minHeight = "520px";
+  const inst = echarts.init(host, dark ? "dark" : null, { renderer: "canvas" });
+  inst.setOption(option);
+  host._echarts = inst;
+  const st = _3D_STATE["chart-agent-pioneer-lag"];
+  if (st) st.resize = () => inst.resize();
+}
+
+register3DRenderer("chart-agent-pioneer-lag", render3DAgentPioneerLag);
+
 function attachInfoButtons() {
   document.querySelectorAll("canvas[id], .compare-slot-html[id], #compare-cooccurrence-table, #compare-country-heatmap, #compare-country-agent-matrix").forEach(el => {
     const canvasId = el.id;
@@ -1714,6 +2082,9 @@ function commonOpts(overrides) {
     responsive: true,
     maintainAspectRatio: false,
     animation: false,
+    onClick: (event, elements, chart) => {
+      if (typeof _drillOnChartClick === "function") _drillOnChartClick(event, elements, chart);
+    },
     plugins: {
       legend: { labels: { color: th.text, font: { size: 11 } } },
       tooltip: { mode: "index", intersect: false },
@@ -1887,6 +2258,420 @@ function buildHeatmapTable(containerId, rows, cols, cellFn, rowLabel, colLabel) 
   });
   html += "</tbody></table></div>";
   wrap.innerHTML = html;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// SHARED HELPERS — percentile + date utilities (used by ported analysis visuals)
+// ══════════════════════════════════════════════════════════════════════════════
+function _percentilesOf(values, points) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const n = sorted.length;
+  if (!n) return points.map(() => null);
+  return points.map(p => {
+    const idx = (p / 100) * (n - 1);
+    const lo = Math.floor(idx), hi = Math.ceil(idx);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+  });
+}
+function _msFromIso(s) {
+  if (!s) return null;
+  const t = new Date(s).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+function _fmtDateShort(ms) {
+  if (ms == null || Number.isNaN(ms)) return "—";
+  return new Date(ms).toISOString().slice(0, 10);
+}
+function _quarterKey(iso) {
+  if (!iso || iso.length < 7) return null;
+  const y = iso.slice(0, 4);
+  const m = parseInt(iso.slice(5, 7), 10);
+  if (!/^\d{4}$/.test(y) || !m || m < 1 || m > 12) return null;
+  return `${y}-Q${Math.ceil(m / 3)}`;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// PORTED FROM ANALYSIS PAGE — three new cross-stack visuals
+// ══════════════════════════════════════════════════════════════════════════════
+
+// #1 Agent debuts — Agents tab. Floating bar per agent per stack: P0 → P50.
+function renderAgentDebutsChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-agent-debuts";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+  const topN = Math.min(filters.topAgents || 8, 10);
+
+  const totals = {};
+  all.forEach(r => {
+    if (r._lbl !== "agentic") return;
+    r._agents.forEach(a => { if (a !== "Generic") totals[a] = (totals[a] || 0) + 1; });
+  });
+  const agents = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, topN).map(([a]) => a);
+  if (!agents.length) { destroyChart(id); return; }
+
+  const meta = {};  // meta[stack][i] = {p0,p10,p50,n} | null
+  stackLabels.forEach(lbl => {
+    meta[lbl] = agents.map(agent => {
+      const times = all
+        .filter(r => (r._stack || r.stack) === lbl && r._lbl === "agentic" && r._agents.includes(agent) && r._first_signal_at)
+        .map(r => _msFromIso(r._first_signal_at))
+        .filter(v => v != null);
+      if (!times.length) return null;
+      const [p0, p10, p50] = _percentilesOf(times, [0, 10, 50]);
+      return { p0, p10, p50, n: times.length };
+    });
+  });
+
+  const datasets = stackLabels.map(lbl => ({
+    label: lbl,
+    data: meta[lbl].map(m => m ? [m.p0, m.p50] : null),
+    backgroundColor: stackColorForLabel(lbl) + "cc",
+    borderColor: stackColorForLabel(lbl),
+    borderWidth: 1,
+    borderRadius: 3,
+    _meta: meta[lbl],
+    _drillRows: agents.map(agent =>
+      all.filter(r =>
+        (r._stack || r.stack) === lbl &&
+        r._lbl === "agentic" &&
+        r._agents.includes(agent) &&
+        r._first_signal_at
+      )
+    ),
+    _drillTitle: idx => `${lbl} — ${agents[idx]}`,
+    _drillSubtitle: idx => `Agentic repos in ${lbl} where ${agents[idx]} was detected`,
+    _drillBody: renderDebutDrawerBody,
+  }));
+
+  // Clamp X range to the actual data span so the real range isn't compressed
+  // against the Unix-epoch default baseline.
+  const allTimes = [];
+  stackLabels.forEach(lbl => meta[lbl].forEach(m => { if (m) { allTimes.push(m.p0, m.p50); } }));
+  let xmin, xmax;
+  if (allTimes.length) {
+    xmin = Math.min(...allTimes);
+    xmax = Math.max(...allTimes);
+    const pad = Math.max((xmax - xmin) * 0.05, 1000 * 60 * 60 * 24 * 30);  // 5% or 30 days
+    xmin -= pad; xmax += pad;
+  }
+
+  mkChart(id, "bar", { labels: agents, datasets }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: {
+        label: ctx => {
+          const m = ctx.dataset._meta[ctx.dataIndex];
+          if (!m) return `${ctx.dataset.label}: no data`;
+          return [
+            `${ctx.dataset.label} (n=${m.n.toLocaleString()} repos)`,
+            `P0 (earliest):  ${_fmtDateShort(m.p0)}`,
+            `P10:            ${_fmtDateShort(m.p10)}`,
+            `Median (P50):   ${_fmtDateShort(m.p50)}`,
+          ];
+        }
+      } },
+    },
+    scales: {
+      x: {
+        type: "linear",
+        min: xmin,
+        max: xmax,
+        beginAtZero: false,
+        ticks: { color: th.text, callback: v => _fmtDateShort(v).slice(0, 7) },
+        grid: { color: th.grid },
+        title: { display: true, text: "First-signal date (bar spans earliest → median)", color: th.text },
+      },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+// Agent Pioneer Repo — Creation vs First Signal.
+// For each top agent, the pioneer repo in each stack (= the repo with the
+// earliest first_signal_at for that agent). Bar spans that pioneer repo's
+// repo_created_at → its first_signal_at.
+function renderAgentPioneerLagChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-agent-pioneer-lag";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+  const topN = Math.min(filters.topAgents || 8, 10);
+
+  const totals = {};
+  all.forEach(r => {
+    if (r._lbl !== "agentic") return;
+    r._agents.forEach(a => { if (a !== "Generic") totals[a] = (totals[a] || 0) + 1; });
+  });
+  const agents = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, topN).map(([a]) => a);
+  if (!agents.length) { destroyChart(id); return; }
+
+  // meta[stack][i] = { createdMs, signalMs, fullName, gapDays } | null
+  const meta = {};
+  stackLabels.forEach(lbl => {
+    meta[lbl] = agents.map(agent => {
+      const cands = all.filter(r =>
+        (r._stack || r.stack) === lbl &&
+        r._lbl === "agentic" &&
+        r._agents.includes(agent) &&
+        r._first_signal_at &&
+        r._repo_created_at
+      );
+      if (!cands.length) return null;
+      let pioneer = null, bestMs = Infinity;
+      for (const r of cands) {
+        const ms = _msFromIso(r._first_signal_at);
+        if (ms != null && ms < bestMs) { bestMs = ms; pioneer = r; }
+      }
+      if (!pioneer) return null;
+      const signalMs  = _msFromIso(pioneer._first_signal_at);
+      const createdMs = _msFromIso(pioneer._repo_created_at);
+      if (signalMs == null || createdMs == null) return null;
+      const gapDays = Math.round((signalMs - createdMs) / (1000 * 60 * 60 * 24));
+      return { createdMs, signalMs, fullName: (pioneer.full_name || "").trim(), gapDays };
+    });
+  });
+
+  // Dumbbell: one line dataset per (stack, agent) with 2 points (created, signal).
+  // Hollow circle at created, filled circle at signal, thick connector between.
+  const datasets = [];
+  stackLabels.forEach(lbl => {
+    const color = stackColorForLabel(lbl);
+    meta[lbl].forEach((m, i) => {
+      if (!m) return;
+      // Find the actual pioneer repo row to spotlight
+      const pioneerRow = all.find(r =>
+        (r._stack || r.stack) === lbl &&
+        r._lbl === "agentic" &&
+        r._agents.includes(agents[i]) &&
+        (r.full_name || "").trim() === (m.fullName || "")
+      );
+      const spotlight = pioneerRow ? [pioneerRow] : [];
+      datasets.push({
+        label: lbl,
+        type: "line",
+        data: [
+          { x: m.createdMs, y: agents[i] },
+          { x: m.signalMs,  y: agents[i] },
+        ],
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 3,
+        showLine: true,
+        pointRadius: 7,
+        pointHoverRadius: 10,
+        pointBackgroundColor: [th.surface, color],
+        pointBorderColor: color,
+        pointBorderWidth: 2,
+        _meta: m,
+        _stack: lbl,
+        _agent: agents[i],
+        _drillRows: [spotlight, spotlight],
+        _drillTitle: `Pioneer repo — ${agents[i]} in ${lbl}`,
+        _drillSubtitle: `The repo in ${lbl} with the earliest first-signal for ${agents[i]}`,
+        _drillBody: (host, rows) => renderPioneerDrawerBody(host, rows, { stack: lbl, agent: agents[i] }),
+      });
+    });
+  });
+
+  const allTimes = [];
+  stackLabels.forEach(lbl => meta[lbl].forEach(m => { if (m) { allTimes.push(m.createdMs, m.signalMs); } }));
+  let xmin, xmax;
+  if (allTimes.length) {
+    xmin = Math.min(...allTimes);
+    xmax = Math.max(...allTimes);
+    const pad = Math.max((xmax - xmin) * 0.05, 1000 * 60 * 60 * 24 * 30);
+    xmin -= pad; xmax += pad;
+  }
+
+  mkChart(id, "scatter", { datasets }, commonOpts({
+    plugins: {
+      legend: {
+        position: "top",
+        labels: {
+          color: th.text,
+          filter: (item, data) => {
+            const firstIdx = data.datasets.findIndex(d => d.label === item.text);
+            return firstIdx === item.datasetIndex;
+          },
+        },
+        onClick: (e, legendItem, legend) => {
+          const ci = legend.chart;
+          const label = legendItem.text;
+          const matchingIdx = ci.data.datasets
+            .map((d, i) => d.label === label ? i : -1)
+            .filter(i => i >= 0);
+          if (!matchingIdx.length) return;
+          const anyVisible = matchingIdx.some(i => ci.isDatasetVisible(i));
+          matchingIdx.forEach(i => { if (anyVisible) ci.hide(i); else ci.show(i); });
+          ci.update();
+        },
+      },
+      tooltip: {
+        callbacks: {
+          title: () => "",
+          label: ctx => {
+            const ds = ctx.dataset;
+            const m = ds._meta;
+            const which = ctx.dataIndex === 0 ? "◯ repo created" : "● first signal";
+            return [
+              `${ds._stack} — ${ds._agent}  (${which})`,
+              `Pioneer: ${m.fullName || "(unknown)"}`,
+              `Repo created:  ${_fmtDateShort(m.createdMs)}`,
+              `First signal:  ${_fmtDateShort(m.signalMs)}`,
+              `Gap: ${m.gapDays.toLocaleString()} days`,
+            ];
+          },
+        },
+      },
+    },
+    scales: {
+      x: {
+        type: "linear",
+        min: xmin,
+        max: xmax,
+        beginAtZero: false,
+        ticks: { color: th.text, callback: v => _fmtDateShort(v).slice(0, 7) },
+        grid: { color: th.grid },
+        title: { display: true, text: "Pioneer repo: ◯ created  →  ● first signal", color: th.text },
+      },
+      y: {
+        type: "category",
+        labels: agents,
+        offset: true,
+        ticks: { color: th.text },
+        grid: { display: false },
+      },
+    },
+  }));
+}
+
+// #3 Intensity distribution — Depth tab. Boxplot per stack over commit_ratio.
+function renderIntensityDistributionChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-intensity-distribution";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+
+  const stats = stackLabels.map(lbl => {
+    const vals = all
+      .filter(r => (r._stack || r.stack) === lbl && r._lbl === "agentic")
+      .map(r => parseFloat(r.commit_ratio))
+      .filter(v => Number.isFinite(v));
+    if (!vals.length) return { lbl, n: 0, p10: 0, p25: 0, p50: 0, p75: 0, p90: 0 };
+    const [p10, p25, p50, p75, p90] = _percentilesOf(vals, [10, 25, 50, 75, 90]);
+    return { lbl, n: vals.length, p10, p25, p50, p75, p90 };
+  });
+
+  const colors = stackLabels.map(lbl => stackColorForLabel(lbl));
+
+  mkChart(id, "bar", {
+    labels: stackLabels,
+    datasets: [
+      {
+        label: "P10–P90 (whiskers)",
+        data: stats.map(s => [s.p10, s.p90]),
+        grouped: false,
+        backgroundColor: colors.map(c => c + "40"),
+        borderColor: colors,
+        borderWidth: 1,
+        barPercentage: 0.25,
+        categoryPercentage: 0.9,
+      },
+      {
+        label: "P25–P75 (IQR box)",
+        data: stats.map(s => [s.p25, s.p75]),
+        grouped: false,
+        backgroundColor: colors.map(c => c + "cc"),
+        borderColor: colors,
+        borderWidth: 1,
+        barPercentage: 0.6,
+        categoryPercentage: 0.9,
+      },
+    ],
+  }, commonOpts({
+    indexAxis: "y",
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: {
+        label: ctx => {
+          const s = stats[ctx.dataIndex];
+          return [
+            `${s.lbl} (n=${s.n.toLocaleString()} agentic repos)`,
+            `P10: ${s.p10.toFixed(2)}   P25: ${s.p25.toFixed(2)}`,
+            `Median (P50): ${s.p50.toFixed(2)}`,
+            `P75: ${s.p75.toFixed(2)}   P90: ${s.p90.toFixed(2)}`,
+          ];
+        }
+      } },
+    },
+    scales: {
+      x: { min: 0, max: 1, ticks: { color: th.text, callback: v => (+v).toFixed(2) }, grid: { color: th.grid }, title: { display: true, text: "commit_ratio (AI-authored commits ÷ all commits)", color: th.text } },
+      y: { ticks: { color: th.text }, grid: { display: false } },
+    },
+  }));
+}
+
+// #4 Creation cohorts — Time Series tab. Grouped bar: adoption % per creation quarter per stack.
+function renderCreationCohortsChart(all, stackLabels) {
+  if (_exportFastMode) return;
+  const id = "chart-creation-cohorts";
+  if (!document.getElementById(id)) return;
+  const th = getTheme();
+
+  const MIN_N = 20;
+  const quarterSet = new Set();
+  const byStack = {};
+  stackLabels.forEach(lbl => { byStack[lbl] = {}; });
+  all.forEach(r => {
+    const q = _quarterKey(r._repo_created_at);
+    if (!q) return;
+    const lbl = r._stack || r.stack;
+    if (!byStack[lbl]) return;
+    byStack[lbl][q] = byStack[lbl][q] || { total: 0, adopted: 0 };
+    byStack[lbl][q].total += 1;
+    if (r._lbl === "agentic") byStack[lbl][q].adopted += 1;
+    quarterSet.add(q);
+  });
+  const quarters = [...quarterSet].sort();
+  if (!quarters.length) { destroyChart(id); return; }
+
+  const datasets = stackLabels.map(lbl => {
+    const data = quarters.map(q => {
+      const b = byStack[lbl][q];
+      if (!b || b.total < MIN_N) return null;
+      return b.adopted / b.total * 100;
+    });
+    const nArr = quarters.map(q => (byStack[lbl][q] || { total: 0 }).total);
+    return {
+      label: lbl,
+      backgroundColor: stackColorForLabel(lbl) + "cc",
+      borderColor: stackColorForLabel(lbl),
+      borderWidth: 1,
+      borderRadius: 3,
+      data,
+      _n: nArr,
+    };
+  });
+
+  mkChart(id, "bar", { labels: quarters, datasets }, commonOpts({
+    plugins: {
+      legend: { position: "top", labels: { color: th.text } },
+      tooltip: { callbacks: {
+        label: ctx => {
+          const v = ctx.parsed.y;
+          const n = ctx.dataset._n[ctx.dataIndex];
+          return `${ctx.dataset.label}: ${v == null ? "n/a (n<" + MIN_N + ")" : v.toFixed(1) + "%"} (n=${n.toLocaleString()})`;
+        }
+      } },
+    },
+    scales: {
+      x: { ticks: { color: th.text, maxRotation: 55, minRotation: 55 }, grid: { color: th.grid }, title: { display: true, text: "Repo creation quarter", color: th.text } },
+      y: { min: 0, max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid }, title: { display: true, text: "Adoption rate", color: th.text } },
+    },
+  }));
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2070,21 +2855,44 @@ function renderKpiGrid(all) {
   const avgChannels = all.reduce((s, r) => s + (r._channels_count || 0), 0) / n;
   const distinctPrimary = new Set(all.filter(r => r._primary_agent).map(r => r._primary_agent)).size;
   const kpis = [
-    { label: "Broad adoption",     value: pct(aiPresent / n),              sub: `${aiPresent.toLocaleString()} of ${n.toLocaleString()} — any named AI-tool trace (<code>agentic_present</code>)` },
-    { label: "Committing cohort",  value: pct(commitAgentic / n),          sub: `${commitAgentic.toLocaleString()} of ${n.toLocaleString()} — AI authored commits (<code>commit_adoption</code>)` },
-    { label: "Repos",              value: n.toLocaleString(),              sub: "in dataset" },
-    { label: "Multi-agent",        value: pct(multiAgent / n),             sub: `${multiAgent.toLocaleString()} repos ≥2 named agents (Generic excluded)` },
-    { label: "Authored commits",   value: pct(authored / n),               sub: `${authored.toLocaleString()} repos with commit_ratio>0` },
-    { label: "Country-tagged",     value: pct(withCountry / n),            sub: `${withCountry.toLocaleString()} repos` },
+    { label: "Broad adoption",     value: pct(aiPresent / n),              sub: `${aiPresent.toLocaleString()} of ${n.toLocaleString()} — any named AI-tool trace (<code>agentic_present</code>)`,
+      drill: { title: "Broad adoption", subtitle: "Repos with any named AI-tool trace (agentic_present)", rows: () => all.filter(r => r._ai_present) } },
+    { label: "Committing cohort",  value: pct(commitAgentic / n),          sub: `${commitAgentic.toLocaleString()} of ${n.toLocaleString()} — AI authored commits (<code>commit_adoption</code>)`,
+      drill: { title: "Committing cohort", subtitle: "Repos with AI-authored commits (commit_adoption = agentic)", rows: () => all.filter(r => r._commit_adoption === "agentic") } },
+    { label: "Repos",              value: n.toLocaleString(),              sub: "in dataset",
+      drill: { title: "All repos", subtitle: "Full filtered dataset", rows: () => all } },
+    { label: "Multi-agent",        value: pct(multiAgent / n),             sub: `${multiAgent.toLocaleString()} repos ≥2 named agents (Generic excluded)`,
+      drill: { title: "Multi-agent repos", subtitle: "Repos with ≥2 named agents (Generic excluded)", rows: () => all.filter(r => r._agent_count_named > 1) } },
+    { label: "Authored commits",   value: pct(authored / n),               sub: `${authored.toLocaleString()} repos with commit_ratio>0`,
+      drill: { title: "Repos with AI-authored commits", subtitle: "commit_ratio > 0", rows: () => all.filter(r => toFloat(r.commit_ratio) > 0) } },
+    { label: "Country-tagged",     value: pct(withCountry / n),            sub: `${withCountry.toLocaleString()} repos`,
+      drill: { title: "Country-tagged repos", subtitle: "Repos with a resolved owner country", rows: () => all.filter(r => r._country) } },
     { label: "Avg channels fired", value: avgChannels.toFixed(1),          sub: "out of 8" },
-    { label: "Agent families",     value: String(distinctPrimary),         sub: "distinct primaries" },
+    { label: "Agent families",     value: String(distinctPrimary),         sub: "distinct primaries",
+      drill: { title: "Agent-family primaries", subtitle: "Repos grouped by primary agent (first row per family shown)", rows: () => all.filter(r => r._primary_agent) } },
   ];
-  host.innerHTML = kpis.map(k => `
-    <div class="compare-kpi">
+  host.innerHTML = kpis.map((k, i) => {
+    const drillable = k.drill ? " gc-drillable" : "";
+    const dataIdx = k.drill ? ` data-drill-idx="${i}" tabindex="0" role="button"` : "";
+    return `
+    <div class="compare-kpi${drillable}"${dataIdx}>
       <p class="compare-kpi-label">${k.label}</p>
       <div class="compare-kpi-value">${k.value}</div>
       <div class="compare-kpi-sub">${k.sub}</div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
+  // Wire KPI clicks
+  host.querySelectorAll(".compare-kpi.gc-drillable").forEach(tile => {
+    const idx = parseInt(tile.dataset.drillIdx, 10);
+    const k = kpis[idx];
+    if (!k || !k.drill) return;
+    const open = () => {
+      const rows = k.drill.rows();
+      openDrillDrawer({ title: k.drill.title, subtitle: k.drill.subtitle, rows, body: renderKpiDrawerBody });
+    };
+    tile.addEventListener("click", open);
+    tile.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
   if (noteHost) {
     noteHost.innerHTML = aiPresent
       ? `<strong>${latentShare.toFixed(1)}% of broad adopters are latent</strong> — tooling set up or evidence of trial, but no AI-authored commits yet (${latent.toLocaleString()} repos). Timeline charts use the committing cohort because latent adopters lack a reliable adoption date.`
@@ -2365,6 +3173,10 @@ async function renderAgents() {
   renderPaidVsFreeChart(all, stackLabels);
   await yieldToBrowser();
   renderAgentFamiliesTreemap(all);
+  await yieldToBrowser();
+  renderAgentDebutsChart(all, stackLabels);
+  await yieldToBrowser();
+  renderAgentPioneerLagChart(all, stackLabels);
   setProgress(10, TOTAL);
 }
 
@@ -3436,12 +4248,61 @@ async function renderGeography() {
       const ag = rows.filter(r => r._income === ig && r._lbl === "agentic");
       return ag.filter(r => r._agents.some(a => classifyPricing(a) === "free")).length / ag.length * 100;
     });
+
+    // ── Drill data per bucket (stack-specific) ──────────────────────────────
+    // Adoption bar → countries in the bucket
+    const countryByBucket = INCOME_ORDER.map(ig => {
+      const bag = rows.filter(r => r._income === ig);
+      const byCtry = {};
+      bag.forEach(r => {
+        const c = r._country || "(unknown)";
+        if (!byCtry[c]) byCtry[c] = { country: c, n: 0, adopted: 0 };
+        byCtry[c].n++;
+        if (r._adopted) byCtry[c].adopted++;
+      });
+      return Object.values(byCtry)
+        .map(x => Object.assign(x, { rate: x.n ? x.adopted / x.n * 100 : 0 }))
+        .sort((a, b) => b.n - a.n);
+    });
+    // Paid/Free lines → agent-level rollup within agentic repos in the bucket
+    const toolRollup = (pricingClass) => INCOME_ORDER.map(ig => {
+      const ag = rows.filter(r => r._income === ig && r._lbl === "agentic");
+      const agenticN = ag.length;
+      const byAgent = {};
+      ag.forEach(r => {
+        (r._agents || []).forEach(a => {
+          if (classifyPricing(a) !== pricingClass) return;
+          if (!byAgent[a]) byAgent[a] = { agent: a, repos: 0 };
+          byAgent[a].repos++;
+        });
+      });
+      return Object.values(byAgent)
+        .map(x => Object.assign(x, { pct: agenticN ? x.repos / agenticN * 100 : 0 }))
+        .sort((a, b) => b.repos - a.repos);
+    });
+    const paidByBucket = toolRollup("paid");
+    const freeByBucket = toolRollup("free");
+
+    const bucketLbl = i => INCOME_LABELS[INCOME_ORDER[i]];
+    const mkCountriesTitle = i => `${lbl} · ${bucketLbl(i)} — Countries in this income bucket`;
+    const mkCountriesSub   = i => `${totalNs[i].toLocaleString()} repos · ${countryByBucket[i].length.toLocaleString()} countries`;
+    const mkPaidTitle = i => `${lbl} · ${bucketLbl(i)} — Paid tools in use`;
+    const mkPaidSub   = i => `${paidByBucket[i].length.toLocaleString()} paid tools across ${agenticNs[i].toLocaleString()} agentic repos`;
+    const mkFreeTitle = i => `${lbl} · ${bucketLbl(i)} — Free / accessible tools in use`;
+    const mkFreeSub   = i => `${freeByBucket[i].length.toLocaleString()} free tools across ${agenticNs[i].toLocaleString()} agentic repos`;
+
     mkChart(id, "bar", {
       labels,
       datasets: [
-        { label: "Adoption Rate", data: adoptRates, _n: totalNs, backgroundColor: "#1565C0cc", borderRadius: 3, order: 2 },
-        { label: "Paid Tools %",  data: paidPcts,   _n: agenticNs, type: "line", borderColor: "#E53935", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false },
-        { label: "Free Tools %",  data: freePcts,   _n: agenticNs, type: "line", borderColor: "#43A047", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false },
+        { label: "Adoption Rate", data: adoptRates, _n: totalNs, backgroundColor: "#1565C0cc", borderRadius: 3, order: 2,
+          _drillRows: countryByBucket, _drillTitle: mkCountriesTitle, _drillSubtitle: mkCountriesSub,
+          _drillBody: (host, rws, ctx) => renderCountriesInBucketBody(host, rws, { stack: lbl }) },
+        { label: "Paid Tools %",  data: paidPcts,   _n: agenticNs, type: "line", borderColor: "#E53935", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false,
+          _drillRows: paidByBucket, _drillTitle: mkPaidTitle, _drillSubtitle: mkPaidSub,
+          _drillBody: (host, rws) => renderPricingToolsBody(host, rws, { stack: lbl, pricing: "paid" }) },
+        { label: "Free Tools %",  data: freePcts,   _n: agenticNs, type: "line", borderColor: "#43A047", backgroundColor: "transparent", pointRadius: 4, borderWidth: 2, order: 1, spanGaps: false,
+          _drillRows: freeByBucket, _drillTitle: mkFreeTitle, _drillSubtitle: mkFreeSub,
+          _drillBody: (host, rws) => renderPricingToolsBody(host, rws, { stack: lbl, pricing: "free" }) },
       ],
     }, commonOpts({
       plugins: {
@@ -3465,9 +4326,9 @@ async function renderGeography() {
   });
   setProgress(8, TOTAL); await yieldToBrowser();
 
-  // MENA countries — per stack. Country set is the INTERSECTION across all
-  // stacks so every slot shows the same count (apples-to-apples comparison).
-  // Each slot still plots its own stack's adoption rate.
+  // MENA countries — per stack. UNION mode: each slot shows only the MENA
+  // countries that hit the per-stack sample floor FOR THAT STACK. Labels may
+  // differ across slots; this trades apples-to-apples for coverage.
   const menaPerStack = {};
   stackLabels.forEach(lbl => {
     const counts = {};
@@ -3480,17 +4341,11 @@ async function renderGeography() {
     });
     menaPerStack[lbl] = counts;
   });
-  const menaShared = stackLabels.length
-    ? Object.keys(menaPerStack[stackLabels[0]] || {}).filter(c =>
-        stackLabels.every(lbl => (menaPerStack[lbl][c]?.n || 0) >= filters.menaMin))
-    : [];
   buildCompareSlots("compare-mena-countries-stacks", stackLabels, (id, lbl) => {
     const counts = menaPerStack[lbl] || {};
-    const menaStats = menaShared
-      .map(c => {
-        const v = counts[c] || { n: 0, adopted: 0 };
-        return { c, rate: v.n ? v.adopted / v.n * 100 : null, n: v.n };
-      })
+    const menaStats = Object.entries(counts)
+      .filter(([, v]) => v.n >= filters.menaMin)
+      .map(([c, v]) => ({ c, rate: v.n ? v.adopted / v.n * 100 : null, n: v.n, adopted: v.adopted }))
       .sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
     if (!menaStats.length) {
       destroyChart(id);
@@ -3499,7 +4354,7 @@ async function renderGeography() {
         const p = document.createElement("p");
         p.className = "muted";
         p.style.cssText = "text-align:center;padding:1rem;font-size:.85rem";
-        p.textContent = `No MENA countries hit the min ${filters.menaMin} repos in every stack. Lower the "MENA min repos" slider in the sidebar to widen the intersection.`;
+        p.textContent = `No MENA countries hit the min ${filters.menaMin} repos in ${lbl}. Lower the "MENA min repos" slider in the sidebar.`;
         el.parentNode.replaceChild(p, el);
       }
       return;
@@ -3510,7 +4365,7 @@ async function renderGeography() {
         backgroundColor: stackColorForLabel(lbl) + "cc", borderColor: stackColorForLabel(lbl), borderWidth: 1, borderRadius: 3 }],
     }, commonOpts({ indexAxis: "y",
       plugins: { legend: { display: false },
-        title: { display: true, color: th.text, font: { size: 11, weight: "normal" }, text: `${menaStats.length} countries shared across stacks · min ${filters.menaMin} repos each` },
+        title: { display: true, color: th.text, font: { size: 11, weight: "normal" }, text: `${menaStats.length} MENA countries in ${lbl} · min ${filters.menaMin} repos` },
         tooltip: { callbacks: { label: ctx => {
           const s = menaStats[ctx.dataIndex];
           return s.rate == null ? `no data in this stack` : `Rate: ${s.rate.toFixed(1)}% · n=${s.n}`;
@@ -3952,6 +4807,8 @@ async function renderTimeSeries() {
   renderTopCountriesTimelineChart(all);
   setProgress(13, TOTAL); await yieldToBrowser();
   renderTopCountriesMonthlyChart(all);
+  await yieldToBrowser();
+  renderCreationCohortsChart(all, stackLabels);
   setProgress(14, TOTAL);
 }
 
@@ -4720,6 +5577,8 @@ async function renderDepth() {
 
   // JS/TS-only composition section (seed-phase lockfile / language / stratum).
   renderJstsComposition(all);
+  await yieldToBrowser();
+  renderIntensityDistributionChart(all, stackLabels);
   setProgress(8, TOTAL);
 }
 
@@ -5135,7 +5994,7 @@ async function renderActiveTab() {
   else if (activeTab === "depth")      await renderDepth();
   _tabRenderedVersion[activeTab] = _dataVersion;
   // Attach per-chart PNG download + normalize + info toggles (idempotent).
-  requestAnimationFrame(() => { attachDownloadButtons(); attachNormalizeButtons(); attachInfoButtons(); closeInfoPop(); });
+  requestAnimationFrame(() => { attachDownloadButtons(); attachNormalizeButtons(); attachInfoButtons(); attach3DToggleButtons(); closeInfoPop(); });
 }
 function renderHideClaudeBanner() {
   const host = document.getElementById("compare-dashboard");
@@ -5204,12 +6063,16 @@ function buildStackRow(idx) {
   const ci = wilsonCI(agentic, total);
   const tr = document.createElement("tr");
   tr.dataset.idx = idx;
+  const downloadCell = s.source === "detection"
+    ? `<button class="button ghost compare-download" data-idx="${idx}" title="Download CSV with chosen columns" aria-label="Download CSV for ${escHtml(s.label)}">⬇ CSV</button>`
+    : "";
   tr.innerHTML = `
     <td><span class="compare-stack-dot" style="background:${stackColorForLabel(s.label)}"></span>${escHtml(s.filename)}</td>
     <td><input class="field-input compare-label-input" type="text" value="${escHtml(s.label)}" data-idx="${idx}" aria-label="Stack label"></td>
     <td>${total.toLocaleString()}</td>
     <td>${agentic.toLocaleString()}</td>
     <td>${pct(ci.mid)}</td>
+    <td class="compare-download-cell">${downloadCell}</td>
     <td><button class="button ghost compare-remove" data-idx="${idx}" aria-label="Remove ${escHtml(s.label)}">✕</button></td>`;
   return tr;
 }
@@ -5275,6 +6138,652 @@ function clearAllStacks() {
   document.getElementById("compare-empty").hidden = false;
   refreshStackTable();
   persistStacks();
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// COLUMN PICKER MODAL (for detection CSV download)
+// ══════════════════════════════════════════════════════════════════════════════
+(function injectColumnPickerStyles() {
+  if (document.getElementById("gc-colpicker-style")) return;
+  const s = document.createElement("style");
+  s.id = "gc-colpicker-style";
+  s.textContent = `
+    .gc-colpicker-overlay{position:fixed;inset:0;background:rgba(10,12,16,.55);z-index:9998;display:flex;align-items:center;justify-content:center}
+    .gc-colpicker{background:var(--panel-bg,#1a1d22);color:var(--text,#e8eaee);border:1px solid var(--border,#2a2e35);border-radius:8px;width:min(880px,92vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.5);font-family:inherit}
+    .gc-colpicker-head{display:flex;align-items:center;justify-content:space-between;padding:.9rem 1.1rem;border-bottom:1px solid var(--border,#2a2e35)}
+    .gc-colpicker-head h3{margin:0;font-size:1rem;font-weight:600}
+    .gc-colpicker-close{background:transparent;border:0;color:inherit;font-size:1.1rem;cursor:pointer;padding:.25rem .5rem;line-height:1;opacity:.75}
+    .gc-colpicker-close:hover{opacity:1}
+    .gc-colpicker-body{display:grid;grid-template-columns:1fr auto 1fr auto;gap:.6rem;padding:1rem;flex:1;min-height:0}
+    .gc-colpicker-pane{display:flex;flex-direction:column;min-height:0}
+    .gc-colpicker-pane > label{font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;opacity:.7;margin-bottom:.3rem}
+    .gc-colpicker-list{flex:1;min-height:260px;max-height:50vh;overflow-y:auto;background:var(--input-bg,#0f1115);border:1px solid var(--border,#2a2e35);border-radius:4px;padding:.25rem;list-style:none;margin:0}
+    .gc-colpicker-list li{padding:.3rem .5rem;cursor:pointer;border-radius:3px;font-size:.85rem;user-select:none}
+    .gc-colpicker-list li:hover{background:rgba(255,255,255,.05)}
+    .gc-colpicker-list li.selected{background:#2b6cb0;color:#fff}
+    .gc-colpicker-arrows{display:flex;flex-direction:column;justify-content:center;gap:.3rem}
+    .gc-colpicker-arrows button{background:var(--input-bg,#0f1115);border:1px solid var(--border,#2a2e35);color:inherit;border-radius:4px;padding:.3rem .6rem;cursor:pointer;font-size:.9rem;min-width:40px}
+    .gc-colpicker-arrows button:hover:not(:disabled){background:rgba(255,255,255,.08)}
+    .gc-colpicker-arrows button:disabled{opacity:.35;cursor:not-allowed}
+    .gc-colpicker-foot{display:flex;align-items:center;justify-content:space-between;padding:.75rem 1.1rem;border-top:1px solid var(--border,#2a2e35);gap:.5rem;flex-wrap:wrap}
+    .gc-colpicker-foot .gc-colpicker-count{opacity:.7;font-size:.8rem}
+    .gc-colpicker-foot-actions{display:flex;gap:.5rem;margin-left:auto}
+  `;
+  document.head.appendChild(s);
+})();
+
+function openColumnPicker(allCols, initialSelected, { title = "Choose columns for download" } = {}) {
+  return new Promise((resolve) => {
+    const selectedCols = (initialSelected && initialSelected.length ? initialSelected : allCols.slice());
+    const availableCols = allCols.filter(c => !selectedCols.includes(c));
+
+    const overlay = document.createElement("div");
+    overlay.className = "gc-colpicker-overlay";
+    overlay.innerHTML = `
+      <div class="gc-colpicker" role="dialog" aria-modal="true" aria-label="${title}">
+        <div class="gc-colpicker-head">
+          <h3>${title}</h3>
+          <button class="gc-colpicker-close" aria-label="Close">✕</button>
+        </div>
+        <div class="gc-colpicker-body">
+          <div class="gc-colpicker-pane"><label>Available</label><ul class="gc-colpicker-list" data-side="avail"></ul></div>
+          <div class="gc-colpicker-arrows" data-role="transfer">
+            <button data-act="all-right" title="Move all to selected">»</button>
+            <button data-act="right"     title="Move selected to right">›</button>
+            <button data-act="left"      title="Move selected to left">‹</button>
+            <button data-act="all-left"  title="Move all to available">«</button>
+          </div>
+          <div class="gc-colpicker-pane"><label>Selected (order used in CSV)</label><ul class="gc-colpicker-list" data-side="sel"></ul></div>
+          <div class="gc-colpicker-arrows" data-role="reorder">
+            <button data-act="top"    title="Move to top">⤒</button>
+            <button data-act="up"     title="Move up">↑</button>
+            <button data-act="down"   title="Move down">↓</button>
+            <button data-act="bottom" title="Move to bottom">⤓</button>
+          </div>
+        </div>
+        <div class="gc-colpicker-foot">
+          <button class="button ghost" data-act="reset">Reset to all columns</button>
+          <span class="gc-colpicker-count"></span>
+          <div class="gc-colpicker-foot-actions">
+            <button class="button ghost" data-act="cancel">Cancel</button>
+            <button class="button" data-act="ok">Download CSV</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const availUl = overlay.querySelector('[data-side="avail"]');
+    const selUl   = overlay.querySelector('[data-side="sel"]');
+    const countEl = overlay.querySelector(".gc-colpicker-count");
+    const highlight = { avail: new Set(), sel: new Set() };
+
+    function render() {
+      const renderOne = (ul, cols, side) => {
+        ul.innerHTML = "";
+        cols.forEach(col => {
+          const li = document.createElement("li");
+          li.textContent = col;
+          li.dataset.col = col;
+          if (highlight[side].has(col)) li.classList.add("selected");
+          li.addEventListener("click", (ev) => {
+            if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
+              highlight[side].has(col) ? highlight[side].delete(col) : highlight[side].add(col);
+            } else {
+              highlight[side].clear();
+              highlight[side].add(col);
+            }
+            render();
+          });
+          li.addEventListener("dblclick", () => {
+            if (side === "avail") move(availableCols, selectedCols, [col]);
+            else move(selectedCols, availableCols, [col]);
+            highlight.avail.clear(); highlight.sel.clear();
+            render();
+          });
+          ul.appendChild(li);
+        });
+      };
+      renderOne(availUl, availableCols, "avail");
+      renderOne(selUl, selectedCols, "sel");
+      countEl.textContent = `${selectedCols.length} of ${allCols.length} columns selected`;
+    }
+
+    function move(from, to, cols) {
+      cols.forEach(c => {
+        const i = from.indexOf(c); if (i >= 0) from.splice(i, 1);
+        if (!to.includes(c)) to.push(c);
+      });
+    }
+
+    overlay.querySelector('[data-role="transfer"]').addEventListener("click", (ev) => {
+      const b = ev.target.closest("button"); if (!b) return;
+      const act = b.dataset.act;
+      if (act === "right") { move(availableCols, selectedCols, [...highlight.avail]); highlight.avail.clear(); }
+      else if (act === "left") { move(selectedCols, availableCols, [...highlight.sel]); highlight.sel.clear(); }
+      else if (act === "all-right") { move(availableCols, selectedCols, availableCols.slice()); highlight.avail.clear(); }
+      else if (act === "all-left") { move(selectedCols, availableCols, selectedCols.slice()); highlight.sel.clear(); }
+      render();
+    });
+
+    overlay.querySelector('[data-role="reorder"]').addEventListener("click", (ev) => {
+      const b = ev.target.closest("button"); if (!b) return;
+      const act = b.dataset.act;
+      const picked = [...highlight.sel];
+      if (!picked.length) return;
+      const idxs = picked.map(c => selectedCols.indexOf(c)).filter(i => i >= 0).sort((a,b) => a - b);
+      if (act === "up") {
+        for (const i of idxs) if (i > 0 && !idxs.includes(i-1)) {
+          [selectedCols[i-1], selectedCols[i]] = [selectedCols[i], selectedCols[i-1]];
+        }
+      } else if (act === "down") {
+        for (const i of idxs.slice().reverse()) if (i < selectedCols.length - 1 && !idxs.includes(i+1)) {
+          [selectedCols[i+1], selectedCols[i]] = [selectedCols[i], selectedCols[i+1]];
+        }
+      } else if (act === "top") {
+        const keep = selectedCols.filter(c => !picked.includes(c));
+        selectedCols.splice(0, selectedCols.length, ...picked, ...keep);
+      } else if (act === "bottom") {
+        const keep = selectedCols.filter(c => !picked.includes(c));
+        selectedCols.splice(0, selectedCols.length, ...keep, ...picked);
+      }
+      render();
+    });
+
+    function close(result) {
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+      resolve(result);
+    }
+    function onKey(e) { if (e.key === "Escape") close(null); }
+    document.addEventListener("keydown", onKey);
+
+    overlay.querySelector('[data-act="cancel"]').addEventListener("click", () => close(null));
+    overlay.querySelector('.gc-colpicker-close').addEventListener("click", () => close(null));
+    overlay.querySelector('[data-act="reset"]').addEventListener("click", () => {
+      selectedCols.splice(0, selectedCols.length, ...allCols);
+      availableCols.splice(0, availableCols.length);
+      highlight.avail.clear(); highlight.sel.clear();
+      render();
+    });
+    overlay.querySelector('[data-act="ok"]').addEventListener("click", () => {
+      if (!selectedCols.length) { alert("Pick at least one column."); return; }
+      close(selectedCols.slice());
+    });
+    overlay.addEventListener("click", (ev) => { if (ev.target === overlay) close(null); });
+
+    render();
+  });
+}
+
+function downloadStackAsCSV(stack, columns) {
+  const csv = Papa.unparse({
+    fields: columns,
+    data: stack.rows.map(r => columns.map(c => (r[c] == null ? "" : r[c]))),
+  });
+  const safeLabel = (stack.label || stack.filename || "detection").replace(/[^a-zA-Z0-9._-]+/g, "-");
+  const name = `${safeLabel}_custom.csv`;
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleStackDownload(idx) {
+  const s = stacks[idx];
+  if (!s || !s.rows || !s.rows.length) return;
+  const allCols = Object.keys(s.rows[0] || {});
+  const chosen = await openColumnPicker(allCols, s._lastExportCols || allCols);
+  if (!chosen) return;
+  s._lastExportCols = chosen;
+  downloadStackAsCSV(s, chosen);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// DRILL-DOWN DRAWER (click any chart element or KPI tile → repo list)
+// ══════════════════════════════════════════════════════════════════════════════
+const DRILL_CAP = 500;
+const DRILL_COLS = [
+  { key: "full_name",         label: "Repo",         isLink: true },
+  { key: "_stack",            label: "Stack" },
+  { key: "_primary_agent",    label: "Primary agent" },
+  { key: "_first_signal_at",  label: "First signal" },
+  { key: "commit_ratio",      label: "Commit ratio", fmt: v => { const n = parseFloat(v); return Number.isFinite(n) ? n.toFixed(3) : ""; } },
+  { key: "agentic_present",   label: "Agentic" },
+];
+let _drillLastRows = [];
+
+function _drillPickVal(row, key) {
+  if (key in row) return row[key];
+  if (key === "_stack") return row._stack || row.stack || "";
+  return "";
+}
+
+function _escHtml(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+let _drillCharts = [];
+function _destroyDrillCharts() {
+  _drillCharts.forEach(c => { try { c.destroy(); } catch (_) {} });
+  _drillCharts = [];
+}
+
+function openDrillDrawer({ title, subtitle, rows, body }) {
+  const drawer = document.getElementById("gc-drill-drawer");
+  const backdrop = document.getElementById("gc-drill-backdrop");
+  const titleEl = document.getElementById("gc-drill-title");
+  const subEl = document.getElementById("gc-drill-subtitle");
+  const bodyEl = document.getElementById("gc-drill-body");
+  const countEl = document.getElementById("gc-drill-count");
+  if (!drawer || !bodyEl) return;
+
+  _destroyDrillCharts();
+  _drillLastRows = rows || [];
+  titleEl.textContent = title || "Repos";
+  subEl.textContent = subtitle || "";
+
+  if (typeof body === "function") {
+    bodyEl.innerHTML = "";
+    body(bodyEl, rows);
+    countEl.textContent = rows && rows.length
+      ? `${rows.length.toLocaleString()} repo${rows.length === 1 ? "" : "s"} behind this slice`
+      : "";
+  } else if (!rows || !rows.length) {
+    bodyEl.innerHTML = `<div class="gc-drill-empty">No repos matched this slice.</div>`;
+    countEl.textContent = "0 repos";
+  } else {
+    const shown = rows.slice(0, DRILL_CAP);
+    const head = `<tr>${DRILL_COLS.map(c => `<th>${_escHtml(c.label)}</th>`).join("")}</tr>`;
+    const bodyRows = shown.map(r => {
+      const tds = DRILL_COLS.map(c => {
+        const raw = _drillPickVal(r, c.key);
+        const v = c.fmt ? c.fmt(raw) : (raw == null ? "" : String(raw));
+        if (c.isLink && v) {
+          return `<td><a href="https://github.com/${_escHtml(v)}" target="_blank" rel="noopener">${_escHtml(v)}</a></td>`;
+        }
+        return `<td>${_escHtml(v)}</td>`;
+      }).join("");
+      return `<tr>${tds}</tr>`;
+    }).join("");
+    const more = rows.length > DRILL_CAP
+      ? `<div class="gc-drill-more">+ ${(rows.length - DRILL_CAP).toLocaleString()} more rows not shown — use Download CSV for the full set</div>`
+      : "";
+    bodyEl.innerHTML = `<table><thead>${head}</thead><tbody>${bodyRows}</tbody></table>${more}`;
+    countEl.textContent = `${rows.length.toLocaleString()} repo${rows.length === 1 ? "" : "s"}` +
+      (rows.length > DRILL_CAP ? ` (showing first ${DRILL_CAP.toLocaleString()})` : "");
+  }
+
+  backdrop.hidden = false;
+  drawer.hidden = false;
+  drawer.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => drawer.setAttribute("aria-hidden", "false"));
+}
+
+// ── Drawer body renderers ────────────────────────────────────────────────────
+function _drillMiniChart(canvasId, type, data, options) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || typeof Chart === "undefined") return;
+  const c = new Chart(canvas, { type, data, options });
+  _drillCharts.push(c);
+}
+
+function _drillRepoCard(r) {
+  const fn = (r.full_name || "").trim();
+  const commits = parseFloat(r.commits);
+  const cr = parseFloat(r.commit_ratio);
+  const agents = (r._agents || []).slice(0, 3).join(", ");
+  return `<a class="gc-drill-card" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">
+    <div class="gc-drill-card-name">${_escHtml(fn)}</div>
+    <div class="gc-drill-card-meta">
+      <span>${_escHtml(r._stack || r.stack || "")}</span>
+      ${Number.isFinite(commits) ? `<span>${commits.toLocaleString()} commits</span>` : ""}
+      ${Number.isFinite(cr) ? `<span>${(cr * 100).toFixed(1)}% AI-authored</span>` : ""}
+      ${r._first_signal_at ? `<span>signal ${_escHtml(r._first_signal_at.slice(0,10))}</span>` : ""}
+    </div>
+    ${agents ? `<div class="gc-drill-card-agents">${_escHtml(agents)}</div>` : ""}
+  </a>`;
+}
+
+function renderKpiDrawerBody(host, rows) {
+  if (!rows || !rows.length) {
+    host.innerHTML = `<div class="gc-drill-empty">No repos matched this slice.</div>`;
+    return;
+  }
+  // Group by stack
+  const byStack = {};
+  rows.forEach(r => { const s = r._stack || r.stack || "?"; byStack[s] = (byStack[s] || 0) + 1; });
+  const stackLabels = Object.keys(byStack).sort((a, b) => byStack[b] - byStack[a]);
+  // Top primary agent
+  const byAgent = {};
+  rows.forEach(r => { if (r._primary_agent) byAgent[r._primary_agent] = (byAgent[r._primary_agent] || 0) + 1; });
+  const topAgents = Object.entries(byAgent).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  // Quarterly histogram of first_signal_at
+  const byQuarter = {};
+  rows.forEach(r => { const q = _quarterKey(r._first_signal_at); if (q) byQuarter[q] = (byQuarter[q] || 0) + 1; });
+  const quarters = Object.keys(byQuarter).sort();
+  // Top 20 repos by commits
+  const topRepos = rows.slice().sort((a, b) => (parseFloat(b.commits) || 0) - (parseFloat(a.commits) || 0)).slice(0, 20);
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <h4>By stack</h4>
+      <div class="gc-drill-canvas-wrap" style="height:180px"><canvas id="gc-drill-mc-stack"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top primary agents</h4>
+      <div class="gc-drill-canvas-wrap" style="height:${Math.max(120, topAgents.length * 28)}px"><canvas id="gc-drill-mc-agents"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>First signal — by quarter</h4>
+      <div class="gc-drill-canvas-wrap" style="height:160px"><canvas id="gc-drill-mc-time"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top 20 repos by commits <span class="muted">(click to open on GitHub)</span></h4>
+      <div class="gc-drill-cards">${topRepos.map(_drillRepoCard).join("")}</div>
+    </div>`;
+
+  const th = getTheme();
+  _drillMiniChart("gc-drill-mc-stack", "doughnut", {
+    labels: stackLabels,
+    datasets: [{ data: stackLabels.map(l => byStack[l]), backgroundColor: stackLabels.map(l => stackColorForLabel(l)), borderWidth: 0 }],
+  }, { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right", labels: { color: th.text, font: { size: 11 } } } } });
+
+  if (topAgents.length) {
+    _drillMiniChart("gc-drill-mc-agents", "bar", {
+      labels: topAgents.map(([a]) => a),
+      datasets: [{ data: topAgents.map(([,n]) => n), backgroundColor: "#1d3557cc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } });
+  }
+
+  if (quarters.length) {
+    _drillMiniChart("gc-drill-mc-time", "bar", {
+      labels: quarters,
+      datasets: [{ data: quarters.map(q => byQuarter[q]), backgroundColor: "#457b9dcc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text, maxRotation: 45 }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { color: th.grid } } } });
+  }
+}
+
+function renderDebutDrawerBody(host, rows, ctx) {
+  if (!rows || !rows.length) {
+    host.innerHTML = `<div class="gc-drill-empty">No agentic repos matched this slice.</div>`;
+    return;
+  }
+  const times = rows.map(r => _msFromIso(r._first_signal_at)).filter(v => v != null);
+  const [p0, p10, p50] = _percentilesOf(times, [0, 10, 50]);
+  // Earliest 10 pioneers
+  const pioneers = rows.slice().filter(r => r._first_signal_at).sort((a, b) => a._first_signal_at.localeCompare(b._first_signal_at)).slice(0, 10);
+  // Channels fired counts
+  const byChannel = {};
+  rows.forEach(r => (r._channels_fired || []).forEach(c => { if (c) byChannel[c] = (byChannel[c] || 0) + 1; }));
+  const chanRows = Object.entries(byChannel).sort((a, b) => b[1] - a[1]);
+  // Top 5 countries
+  const byCountry = {};
+  rows.forEach(r => { if (r._country) byCountry[r._country] = (byCountry[r._country] || 0) + 1; });
+  const topCountries = Object.entries(byCountry).sort((a, b) => b[1] - a[1]).slice(0, 5);
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <h4>Adoption timeline (${rows.length.toLocaleString()} repos)</h4>
+      <div class="gc-drill-timeline">
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">P0 earliest</span><span class="gc-drill-stat-val">${_fmtDateShort(p0)}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">P10</span><span class="gc-drill-stat-val">${_fmtDateShort(p10)}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Median (P50)</span><span class="gc-drill-stat-val">${_fmtDateShort(p50)}</span></div>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Earliest 10 pioneers</h4>
+      <div class="gc-drill-cards">${pioneers.map(_drillRepoCard).join("")}</div>
+    </div>
+    ${chanRows.length ? `<div class="gc-drill-section">
+      <h4>Detection channels fired</h4>
+      <div class="gc-drill-canvas-wrap" style="height:${Math.max(120, chanRows.length * 26)}px"><canvas id="gc-drill-mc-chan"></canvas></div>
+    </div>` : ""}
+    ${topCountries.length ? `<div class="gc-drill-section">
+      <h4>Top 5 countries</h4>
+      <div class="gc-drill-canvas-wrap" style="height:${Math.max(120, topCountries.length * 28)}px"><canvas id="gc-drill-mc-country"></canvas></div>
+    </div>` : ""}`;
+
+  const th = getTheme();
+  if (chanRows.length) {
+    _drillMiniChart("gc-drill-mc-chan", "bar", {
+      labels: chanRows.map(([c]) => c),
+      datasets: [{ data: chanRows.map(([,n]) => n), backgroundColor: "#2a9d8fcc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } });
+  }
+  if (topCountries.length) {
+    _drillMiniChart("gc-drill-mc-country", "bar", {
+      labels: topCountries.map(([c]) => c),
+      datasets: [{ data: topCountries.map(([,n]) => n), backgroundColor: "#e9c46acc", borderRadius: 2 }],
+    }, { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { color: th.text }, grid: { color: th.grid } }, y: { ticks: { color: th.text }, grid: { display: false } } } });
+  }
+}
+
+function renderPioneerDrawerBody(host, rows, ctx) {
+  const r = (rows && rows[0]) || null;
+  if (!r) { host.innerHTML = `<div class="gc-drill-empty">Pioneer repo not found.</div>`; return; }
+  const fn = (r.full_name || "").trim();
+  const createdMs = _msFromIso(r._repo_created_at);
+  const signalMs  = _msFromIso(r._first_signal_at);
+  const gapDays   = (createdMs != null && signalMs != null) ? Math.round((signalMs - createdMs) / 86400000) : null;
+  const commits = parseFloat(r.commits);
+  const stars   = parseFloat(r.stars);
+  const sizeKb  = parseFloat(r.size_kb);
+  const cr      = parseFloat(r.commit_ratio);
+  const agents  = (r._agents || []).filter(a => a !== "Generic");
+  const channels = (r._channels_fired || []).filter(Boolean);
+  const cats    = (r._categories || []).filter(Boolean);
+  const fws     = (r._frameworks || []).filter(Boolean);
+
+  const factCell = (lbl, val) => `<div class="gc-drill-fact"><span class="gc-drill-fact-lbl">${lbl}</span><span class="gc-drill-fact-val">${val}</span></div>`;
+  const chip = s => `<span class="gc-drill-chip">${_escHtml(s)}</span>`;
+
+  host.innerHTML = `
+    <div class="gc-drill-hero">
+      <a class="gc-drill-hero-title" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">${_escHtml(fn)} ↗</a>
+      <div class="gc-drill-hero-ctx">${_escHtml((ctx && ctx.stack) || r._stack || r.stack || "")} ${ctx && ctx.agent ? "— " + _escHtml(ctx.agent) : ""}</div>
+    </div>
+    <div class="gc-drill-dates">
+      <div class="gc-drill-date-tile">
+        <span class="gc-drill-date-lbl">Repo created</span>
+        <span class="gc-drill-date-val">${_fmtDateShort(createdMs)}</span>
+      </div>
+      <div class="gc-drill-gap">${gapDays != null ? `Gap: <strong>${gapDays.toLocaleString()} days</strong>` : ""}</div>
+      <div class="gc-drill-date-tile">
+        <span class="gc-drill-date-lbl">First signal</span>
+        <span class="gc-drill-date-val">${_fmtDateShort(signalMs)}</span>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Repo facts</h4>
+      <div class="gc-drill-facts">
+        ${factCell("Stars", Number.isFinite(stars) ? stars.toLocaleString() : "—")}
+        ${factCell("Commits", Number.isFinite(commits) ? commits.toLocaleString() : "—")}
+        ${factCell("Size (KB)", Number.isFinite(sizeKb) ? sizeKb.toLocaleString() : "—")}
+        ${factCell("Country", _escHtml(r._country || "—"))}
+        ${factCell("License", _escHtml(r._license_spdx || "—"))}
+        ${factCell("Commit ratio", Number.isFinite(cr) ? (cr * 100).toFixed(1) + "%" : "—")}
+        ${factCell("Archived", r._is_archived ? "Yes" : "No")}
+        ${factCell("Active &lt;90d", r._is_active_90d ? "Yes" : "No")}
+        ${factCell("AGENTS.md", r._has_agents_md ? "Yes" : "No")}
+      </div>
+    </div>
+    ${agents.length ? `<div class="gc-drill-section">
+      <h4>Agents detected</h4>
+      <div class="gc-drill-chips">${agents.map(chip).join("")}</div>
+    </div>` : ""}
+    ${channels.length ? `<div class="gc-drill-section">
+      <h4>Channels fired</h4>
+      <div class="gc-drill-chips">${channels.map(chip).join("")}</div>
+    </div>` : ""}
+    ${(cats.length || fws.length) ? `<div class="gc-drill-section">
+      <h4>Scope / frameworks</h4>
+      <div class="gc-drill-chips">${[...cats, ...fws].map(chip).join("")}</div>
+    </div>` : ""}
+    <div class="gc-drill-section">
+      <a class="button" href="https://github.com/${_escHtml(fn)}" target="_blank" rel="noopener">Open on GitHub ↗</a>
+    </div>`;
+}
+
+function renderCountriesInBucketBody(host, rows, ctx) {
+  const list = (rows || []).slice();
+  if (!list.length) { host.innerHTML = `<div class="gc-drill-empty">No countries in this bucket.</div>`; return; }
+  const th = getTheme();
+  const totalRepos = list.reduce((s, x) => s + x.n, 0);
+  const totalAdopt = list.reduce((s, x) => s + x.adopted, 0);
+  const avgRate = totalRepos ? (totalAdopt / totalRepos * 100) : 0;
+  const top = list.slice(0, 25);
+  const canvasId = "gc-drill-countries-bar";
+
+  const rowHtml = top.map(x => `
+    <div class="gc-drill-fact">
+      <span class="gc-drill-fact-lbl">${_escHtml(x.country)}</span>
+      <span class="gc-drill-fact-val">${x.rate.toFixed(1)}% · n=${x.n.toLocaleString()}</span>
+    </div>`).join("");
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <div class="gc-drill-timeline">
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Countries</span><span class="gc-drill-stat-val">${list.length.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Repos</span><span class="gc-drill-stat-val">${totalRepos.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Bucket adoption</span><span class="gc-drill-stat-val">${avgRate.toFixed(1)}%</span></div>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top countries by sample size (max 25)</h4>
+      <div style="height:${Math.max(220, top.length * 18)}px"><canvas id="${canvasId}"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>All countries in this bucket</h4>
+      <div class="gc-drill-facts">${rowHtml}</div>
+    </div>`;
+
+  _drillMiniChart(canvasId, "bar", {
+    labels: top.map(x => x.country),
+    datasets: [{ label: "Adoption %", data: top.map(x => x.rate),
+      backgroundColor: top.map(x => x.rate >= avgRate ? "#43A047cc" : "#E5393599"),
+      borderWidth: 0, borderRadius: 2 }],
+  }, { responsive: true, maintainAspectRatio: false, indexAxis: "y",
+    plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => {
+        const x = top[c.dataIndex];
+        return `${x.country}: ${x.rate.toFixed(1)}% · n=${x.n.toLocaleString()} (${x.adopted.toLocaleString()} agentic)`;
+      } } } },
+    scales: {
+      x: { max: 100, ticks: { color: th.text, callback: v => v + "%" }, grid: { color: th.grid } },
+      y: { ticks: { color: th.text, font: { size: 10 }, autoSkip: false }, grid: { display: false } },
+    } });
+}
+
+function renderPricingToolsBody(host, rows, ctx) {
+  const list = (rows || []).slice();
+  const pricing = (ctx && ctx.pricing) || "paid";
+  const accent = pricing === "paid" ? "#E53935" : "#43A047";
+  if (!list.length) {
+    host.innerHTML = `<div class="gc-drill-empty">No ${pricing} tools recorded in this bucket.</div>`;
+    return;
+  }
+  const th = getTheme();
+  const totalRepoHits = list.reduce((s, x) => s + x.repos, 0);
+  const top = list.slice(0, 20);
+  const canvasId = "gc-drill-tools-bar";
+
+  const chips = list.map(x =>
+    `<span class="gc-drill-chip">${_escHtml(x.agent)} · ${x.repos.toLocaleString()}</span>`
+  ).join("");
+
+  host.innerHTML = `
+    <div class="gc-drill-section">
+      <div class="gc-drill-timeline">
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Distinct tools</span><span class="gc-drill-stat-val">${list.length.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Repo-tool pairs</span><span class="gc-drill-stat-val">${totalRepoHits.toLocaleString()}</span></div>
+        <div class="gc-drill-stat"><span class="gc-drill-stat-lbl">Leader</span><span class="gc-drill-stat-val">${_escHtml(list[0].agent)}</span></div>
+      </div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>Top ${top.length} ${pricing} tools by repo count</h4>
+      <div style="height:${Math.max(220, top.length * 22)}px"><canvas id="${canvasId}"></canvas></div>
+    </div>
+    <div class="gc-drill-section">
+      <h4>All ${pricing} tools detected</h4>
+      <div class="gc-drill-chips">${chips}</div>
+    </div>`;
+
+  _drillMiniChart(canvasId, "bar", {
+    labels: top.map(x => x.agent),
+    datasets: [{ label: "Repos", data: top.map(x => x.repos),
+      backgroundColor: accent + "cc", borderWidth: 0, borderRadius: 2 }],
+  }, { responsive: true, maintainAspectRatio: false, indexAxis: "y",
+    plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => {
+        const x = top[c.dataIndex];
+        return `${x.agent}: ${x.repos.toLocaleString()} repos · ${x.pct.toFixed(1)}% of agentic bucket`;
+      } } } },
+    scales: {
+      x: { ticks: { color: th.text }, grid: { color: th.grid } },
+      y: { ticks: { color: th.text, font: { size: 10 }, autoSkip: false }, grid: { display: false } },
+    } });
+}
+
+function closeDrillDrawer() {
+  const drawer = document.getElementById("gc-drill-drawer");
+  const backdrop = document.getElementById("gc-drill-backdrop");
+  if (!drawer) return;
+  drawer.setAttribute("aria-hidden", "true");
+  drawer.hidden = true;
+  if (backdrop) backdrop.hidden = true;
+}
+
+function _drillDownloadCSV() {
+  if (!_drillLastRows.length) return;
+  const cols = Array.from(new Set(_drillLastRows.flatMap(r => Object.keys(r))))
+    .filter(k => !k.startsWith("_"));
+  const data = _drillLastRows.map(r => cols.map(c => r[c] == null ? "" : r[c]));
+  const csv = (typeof Papa !== "undefined" && Papa.unparse)
+    ? Papa.unparse({ fields: cols, data })
+    : [cols.join(","), ...data.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `drill_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+(function wireDrill() {
+  document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("gc-drill-close")?.addEventListener("click", closeDrillDrawer);
+    document.getElementById("gc-drill-backdrop")?.addEventListener("click", closeDrillDrawer);
+    document.getElementById("gc-drill-download")?.addEventListener("click", _drillDownloadCSV);
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        const drawer = document.getElementById("gc-drill-drawer");
+        if (drawer && !drawer.hidden) closeDrillDrawer();
+      }
+    });
+  });
+})();
+
+// Shared Chart.js onClick: looks up dataset._drillRows[index] and opens drawer.
+function _drillOnChartClick(event, elements, chart) {
+  if (!elements || !elements.length) return;
+  const el = elements[0];
+  const ds = chart.data.datasets[el.datasetIndex];
+  if (!ds || !ds._drillRows) return;
+  const rows = ds._drillRows[el.index];
+  if (!rows) return;
+  const title = (typeof ds._drillTitle === "function")
+    ? ds._drillTitle(el.index, chart)
+    : (ds._drillTitle || ds.label || "Repos");
+  const subtitle = (typeof ds._drillSubtitle === "function")
+    ? ds._drillSubtitle(el.index, chart)
+    : (ds._drillSubtitle || "");
+  const body = ds._drillBody;
+  openDrillDrawer({ title, subtitle, rows, body });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -6124,7 +7633,8 @@ if (dropzone) {
 if (fileInput) { fileInput.addEventListener("change", () => { addFiles([...fileInput.files]); fileInput.value = ""; }); }
 
 document.getElementById("compare-stacks-tbody")?.addEventListener("click", e => {
-  const btn = e.target.closest(".compare-remove"); if (btn) removeStack(parseInt(btn.dataset.idx, 10));
+  const rem = e.target.closest(".compare-remove"); if (rem) { removeStack(parseInt(rem.dataset.idx, 10)); return; }
+  const dl  = e.target.closest(".compare-download"); if (dl)  { handleStackDownload(parseInt(dl.dataset.idx, 10)); return; }
 });
 document.getElementById("compare-stacks-tbody")?.addEventListener("change", e => {
   const inp = e.target.closest(".compare-label-input"); if (!inp) return;
@@ -6200,7 +7710,7 @@ document.getElementById("compare-clear-all")?.addEventListener("click", clearAll
       });
       if (!rows || !rows.length) throw new Error("empty dataset");
       const filename = `run-${runId}-${stack.replace(/[^a-zA-Z0-9._-]+/g, "-")}.csv`;
-      stacks.push({ filename, label: stack, rows, enriched: rows.map(enrichRow) });
+      stacks.push({ filename, label: stack, rows, enriched: rows.map(enrichRow), source: "detection", runId });
       refreshStackTable();
       persistStacks();
       status.textContent = `Loaded ${rows.length} rows as "${stack}".`;

@@ -101,7 +101,9 @@
       "Bash(git -C /Users/mano/Desktop/e2e-tool branch --show-current)",
       "Bash(git check-ignore *)",
       "Bash(grep *)",
-      "Bash(git fetch *)"
+      "Bash(git fetch *)",
+      "Bash(sips -s format png \"/Users/mano/Downloads/IMG_2624.heic\" --out /tmp/img_convert/IMG_2624.png)",
+      "Bash(sips -Z 1600 /tmp/img_convert/IMG_2624.png --out /tmp/img_convert/IMG_2624_small.png)"
     ]
   }
 }

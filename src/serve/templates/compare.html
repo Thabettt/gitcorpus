@@ -32,7 +32,7 @@
 
     <div id="compare-stacks" class="compare-stacks" hidden>
       <table class="data-table" id="compare-stacks-table">
-        <thead><tr><th>File</th><th>Stack label</th><th>Repos</th><th>Adopted</th><th>Rate</th><th></th></tr></thead>
+        <thead><tr><th>File</th><th>Stack label</th><th>Repos</th><th>Adopted</th><th>Rate</th><th></th><th></th></tr></thead>
         <tbody id="compare-stacks-tbody"></tbody>
       </table>
       <div class="compare-stacks-actions">
@@ -170,6 +170,16 @@
             <h3>Agent Families Treemap <span class="muted" style="font-weight:400;font-size:.8rem">(every agent the detector recognized in this corpus)</span></h3>
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Each tile = one agent family. Tile area = number of repos touching it across all three stacks. Color = pricing category from the codebook. Hover for counts.</p>
             <div class="compare-chart-wrap" style="height:520px"><canvas id="chart-agent-families-treemap"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Agent Debut Timeline <span class="muted" style="font-weight:400;font-size:.8rem">(when each top agent first landed — per stack)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each top agent, the horizontal bar spans from the earliest observed first-signal (P0) to the median (P50) across agentic repos in that stack. Hover for the full percentile breakdown including P10.</p>
+            <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-agent-debuts"></canvas></div>
+          </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Agent Pioneer Repo — Creation vs First Signal <span class="muted" style="font-weight:400;font-size:.8rem">(dumbbell: ◯ created → ● first signal)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each top agent, we pick the pioneer repo in each stack — the one with the earliest first-signal for that agent. Each dumbbell shows two dots connected by a line: the hollow ◯ marks the pioneer repo's creation date, the filled ● marks its first-signal date. Line length = how old that repo was when the agent arrived. Hover for the repo name and gap in days.</p>
+            <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-agent-pioneer-lag"></canvas></div>
           </div>
         </div>
 
@@ -331,6 +341,11 @@
             <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Month-by-month inflow of agentic repos per country. Peaks mark acceleration events.</p>
             <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-top-countries-monthly"></canvas></div>
           </div>
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption by Creation Cohort <span class="muted" style="font-weight:400;font-size:.8rem">(repos grouped by creation quarter)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each creation quarter, what share of repos went on to adopt an AI agent. Reveals whether adoption is concentrated in greenfield repos or spread across cohorts. Quarters with fewer than 20 repos per stack are omitted. Hover for the per-quarter sample size.</p>
+            <div class="compare-chart-wrap compare-chart-tall"><canvas id="chart-creation-cohorts"></canvas></div>
+          </div>
         </div>
 
         <!-- ── Tab 5: Size ───────────────────────────────────────────────── -->
@@ -400,6 +415,12 @@
             <div class="compare-chart-wrap"><canvas id="chart-license-adoption"></canvas></div>
           </div>
 
+          <div class="compare-chart-card compare-chart-full" style="margin-top:1.5rem">
+            <h3>Adoption Intensity Distribution <span class="muted" style="font-weight:400;font-size:.8rem">(commit_ratio percentiles — agentic repos only)</span></h3>
+            <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">For each stack, the distribution of <code>commit_ratio</code> (AI-authored share of recent commits) across agentic repos. Thick bar = IQR (P25–P75); thin bar = whiskers (P10–P90). Hover for the median and all percentiles.</p>
+            <div class="compare-chart-wrap"><canvas id="chart-intensity-distribution"></canvas></div>
+          </div>
+
           <!-- JS/TS-only composition (seed-phase lockfile / language / size stratum) -->
           <div id="compare-jsts-composition" style="margin-top:2rem" hidden>
             <h2 style="margin:1.5rem 0 .25rem;font-size:1.05rem">JS/TS Stack Composition <span class="muted" style="font-weight:400;font-size:.8rem">(seed-phase metadata; applies to the JS/TS stack only)</span></h2>
@@ -423,13 +444,33 @@
     <p>No plottable data</p>
     <p class="muted">Make sure your CSVs have <code>commit_adoption</code> (agentic/none) or <code>adoption_level</code> columns.</p>
   </div>
+
+  <!-- Drill-down drawer: opened by chart/KPI click; shows repos behind the number -->
+  <div id="gc-drill-backdrop" class="gc-drill-backdrop" hidden></div>
+  <aside id="gc-drill-drawer" class="gc-drill-drawer" hidden aria-hidden="true" role="dialog" aria-label="Repos behind this number">
+    <header class="gc-drill-head">
+      <div>
+        <p class="gc-drill-title" id="gc-drill-title">—</p>
+        <p class="gc-drill-subtitle muted" id="gc-drill-subtitle"></p>
+      </div>
+      <button type="button" class="gc-drill-close" id="gc-drill-close" aria-label="Close">✕</button>
+    </header>
+    <div class="gc-drill-body" id="gc-drill-body"></div>
+    <footer class="gc-drill-foot">
+      <span class="gc-drill-count muted" id="gc-drill-count"></span>
+      <button type="button" class="button ghost" id="gc-drill-download">⬇ Download CSV</button>
+    </footer>
+  </aside>
 </section>
 
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-geo@4.3.4/build/index.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
-<script src="/static/compare.js?v=perf69"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-gl3d-dist-min@2.35.2/plotly-gl3d.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts-gl@2.0.9/dist/echarts-gl.min.js"></script>
+<script src="/static/compare.js?v=perf83"></script>
 
 <style>
 /* ── Upload zone ──────────────────────────────────────────────────────────── */
@@ -755,6 +796,60 @@
 }
 .compare-info-btn:active { transform: translateY(1px); }
 
+.compare-3d-btn {
+  margin-left: .35rem;
+  padding: 2px 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--gc-accent, #1d3557) 35%, transparent);
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--gc-accent, #1d3557) 75%, transparent);
+  cursor: pointer;
+  opacity: .6;
+  font: 700 10px/1.4 "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: .04em;
+  transition: opacity .15s ease, color .15s ease, background .15s ease, border-color .15s ease, transform .15s ease;
+}
+.compare-chart-card:hover .compare-3d-btn { opacity: 1; }
+.compare-3d-btn:hover, .compare-3d-btn:focus-visible {
+  opacity: 1;
+  color: #fff;
+  background: var(--gc-accent, #1d3557);
+  border-color: var(--gc-accent, #1d3557);
+  outline: none;
+}
+.compare-3d-btn.active {
+  opacity: 1;
+  color: #fff;
+  background: var(--gc-accent, #1d3557);
+  border-color: var(--gc-accent, #1d3557);
+}
+.compare-3d-btn:active { transform: translateY(1px); }
+
+.compare-chart-3d-host {
+  width: 100%;
+  min-height: 420px;
+}
+.compare-chart-wrap { position: relative; }
+.compare-chart-wrap .compare-3d-loader {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--gc-surface, #fffdf8) 80%, transparent);
+  z-index: 3;
+  gap: .5rem;
+  font-size: .85rem;
+  color: var(--gc-muted, #6d6554);
+}
+.compare-chart-wrap .compare-3d-loader::before {
+  content: "";
+  width: 18px; height: 18px;
+  border: 2px solid color-mix(in srgb, var(--gc-accent, #1d3557) 35%, transparent);
+  border-top-color: var(--gc-accent, #1d3557);
+  border-radius: 999px;
+  animation: compare3dSpin .7s linear infinite;
+}
+@keyframes compare3dSpin { to { transform: rotate(360deg); } }
+
 .compare-info-backdrop {
   position: fixed;
   inset: 0;
@@ -1019,6 +1114,118 @@
   border: 1px solid var(--gc-border, #e2dbc6);
   border-radius: var(--gc-radius, 6px);
   padding: .9rem 1rem;
+}
+.compare-kpi.gc-drillable { cursor: pointer; transition: transform .08s, border-color .08s; }
+.compare-kpi.gc-drillable:hover { transform: translateY(-1px); border-color: var(--gc-accent, #1d3557); }
+.compare-kpi.gc-drillable:focus-visible { outline: 2px solid var(--gc-accent, #1d3557); outline-offset: 2px; }
+
+/* Drill-down drawer */
+.gc-drill-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 999;
+}
+.gc-drill-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 95vw);
+  background: var(--gc-surface, #fffdf8); border-left: 1px solid var(--gc-border, #e2dbc6);
+  box-shadow: -4px 0 24px rgba(0,0,0,.18); z-index: 1000;
+  display: flex; flex-direction: column;
+  transform: translateX(100%); transition: transform .18s ease-out;
+}
+.gc-drill-drawer[aria-hidden="false"] { transform: translateX(0); }
+.gc-drill-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: .5rem; padding: 1rem 1.1rem; border-bottom: 1px solid var(--gc-border, #e2dbc6);
+}
+.gc-drill-title { margin: 0; font-size: .95rem; font-weight: 600; color: var(--gc-text, #201d16); }
+.gc-drill-subtitle { margin: .15rem 0 0; font-size: .78rem; }
+.gc-drill-close {
+  background: transparent; border: 1px solid var(--gc-border, #e2dbc6); border-radius: 6px;
+  padding: .25rem .55rem; cursor: pointer; font-size: .9rem; color: var(--gc-text, #201d16);
+}
+.gc-drill-close:hover { background: var(--gc-border, #e2dbc6); }
+.gc-drill-body { flex: 1; overflow: auto; padding: 0 0 0 0; }
+.gc-drill-body table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.gc-drill-body th, .gc-drill-body td {
+  padding: .45rem .7rem; border-bottom: 1px solid var(--gc-border, #e2dbc6); text-align: left; vertical-align: top;
+}
+.gc-drill-body th {
+  position: sticky; top: 0; background: var(--gc-surface, #fffdf8); font-weight: 600;
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--gc-muted, #6d6554);
+}
+.gc-drill-body td a { color: var(--gc-accent, #1d3557); text-decoration: none; }
+.gc-drill-body td a:hover { text-decoration: underline; }
+.gc-drill-body .gc-drill-empty { padding: 2rem 1rem; text-align: center; color: var(--gc-muted, #6d6554); }
+.gc-drill-body .gc-drill-more { padding: .6rem 1rem; text-align: center; color: var(--gc-muted, #6d6554); font-size: .78rem; font-style: italic; }
+.gc-drill-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .5rem; padding: .7rem 1.1rem; border-top: 1px solid var(--gc-border, #e2dbc6);
+}
+.gc-drill-count { font-size: .78rem; }
+
+/* Drawer body — richer visuals */
+.gc-drill-body { padding: 0 1.1rem 1rem; }
+.gc-drill-section { margin-top: 1rem; }
+.gc-drill-section h4 {
+  margin: 0 0 .4rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--gc-muted, #6d6554); font-weight: 600;
+}
+.gc-drill-canvas-wrap { position: relative; width: 100%; }
+
+.gc-drill-cards { display: grid; grid-template-columns: 1fr; gap: .4rem; }
+.gc-drill-card {
+  display: block; padding: .55rem .7rem; border: 1px solid var(--gc-border, #e2dbc6);
+  border-radius: 6px; text-decoration: none; color: inherit; background: var(--gc-bg, #fdfaf1);
+  transition: border-color .08s, transform .08s;
+}
+.gc-drill-card:hover { border-color: var(--gc-accent, #1d3557); transform: translateY(-1px); }
+.gc-drill-card-name { font-weight: 600; font-size: .85rem; color: var(--gc-accent, #1d3557); }
+.gc-drill-card-meta { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .2rem; font-size: .72rem; color: var(--gc-muted, #6d6554); }
+.gc-drill-card-meta span::after { content: ""; }
+.gc-drill-card-agents { margin-top: .2rem; font-size: .72rem; color: var(--gc-text, #201d16); }
+
+.gc-drill-timeline { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.gc-drill-stat {
+  display: flex; flex-direction: column; padding: .6rem .7rem;
+  background: var(--gc-bg, #fdfaf1); border: 1px solid var(--gc-border, #e2dbc6); border-radius: 6px;
+}
+.gc-drill-stat-lbl { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--gc-muted, #6d6554); }
+.gc-drill-stat-val { font-size: 1.05rem; font-weight: 600; color: var(--gc-text, #201d16); margin-top: .1rem; }
+
+/* Pioneer repo spotlight */
+.gc-drill-hero { padding: 1rem 0 .4rem; border-bottom: 1px solid var(--gc-border, #e2dbc6); }
+.gc-drill-hero-title { font-size: 1.1rem; font-weight: 700; color: var(--gc-accent, #1d3557); text-decoration: none; }
+.gc-drill-hero-title:hover { text-decoration: underline; }
+.gc-drill-hero-ctx { font-size: .8rem; color: var(--gc-muted, #6d6554); margin-top: .2rem; }
+
+.gc-drill-dates {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .7rem;
+  margin-top: .8rem;
+}
+.gc-drill-date-tile {
+  padding: .65rem .8rem; border: 1px solid var(--gc-border, #e2dbc6); border-radius: 8px;
+  background: var(--gc-bg, #fdfaf1); display: flex; flex-direction: column;
+}
+.gc-drill-date-lbl { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--gc-muted, #6d6554); }
+.gc-drill-date-val { font-size: 1.15rem; font-weight: 700; color: var(--gc-text, #201d16); margin-top: .15rem; }
+.gc-drill-gap {
+  padding: .4rem .7rem; background: var(--gc-accent, #1d3557); color: #fff;
+  border-radius: 999px; font-size: .78rem; white-space: nowrap;
+}
+
+.gc-drill-facts {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: .45rem;
+}
+.gc-drill-fact {
+  display: flex; flex-direction: column; padding: .45rem .55rem;
+  background: var(--gc-bg, #fdfaf1); border: 1px solid var(--gc-border, #e2dbc6); border-radius: 6px;
+}
+.gc-drill-fact-lbl { font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; color: var(--gc-muted, #6d6554); }
+.gc-drill-fact-val { font-size: .85rem; font-weight: 600; color: var(--gc-text, #201d16); margin-top: .1rem; }
+
+.gc-drill-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+.gc-drill-chip {
+  display: inline-block; padding: .2rem .55rem; background: var(--gc-surface, #fffdf8);
+  border: 1px solid var(--gc-border, #e2dbc6); border-radius: 999px; font-size: .75rem;
+  color: var(--gc-text, #201d16);
 }
 .compare-kpi-label {
   font-size: .72rem;
