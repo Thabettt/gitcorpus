@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, BinaryIO, cast
 from urllib.parse import urlparse
 
 from detect import phase_metrics
+from detect.windows import is_unbounded
 from lib import cancellation
 from lib.batching import chunked
 
@@ -451,6 +452,9 @@ def clone_lean(
     # at the requested path. Anchor both to the destination's parent.
     dest = Path(os.path.abspath(dest))
     dest.parent.mkdir(parents=True, exist_ok=True)
+    # A "Max" depth clones full history: no --depth at all, so the clone is
+    # not shallow (blobs stay filtered either way).
+    depth_args = [] if is_unbounded(depth) else [f"--depth={depth}"]
     run_git(
         [
             "clone",
@@ -458,7 +462,7 @@ def clone_lean(
             "--single-branch",
             "--no-checkout",
             "--no-tags",
-            f"--depth={depth}",
+            *depth_args,
             "--filter=blob:none",
             url or f"https://github.com/{full_name}.git",
             str(dest),
@@ -932,6 +936,16 @@ def fetch_pr_refs(
     return remote
 
 
+def _pr_fetch_depth_args(depth: int) -> tuple[str, ...]:
+    """``--depth`` for a PR fetch, or nothing when ``depth`` is unbounded.
+
+    Callers pass an unbounded depth for full-history clones ("Max" commit
+    depth): a depth-limited fetch would write shallow boundaries into them and
+    cut the default branch's history short.
+    """
+    return () if is_unbounded(depth) else ("--depth", str(depth))
+
+
 def _fetch_pr_chunk(repo: GitRepo, request: str, *, depth: int, skip_negotiation: bool) -> None:
     prefix = ("-c", "fetch.negotiationAlgorithm=noop") if skip_negotiation else ()
     handle = tempfile.NamedTemporaryFile("wb", delete=False, suffix=".git-refspecs")
@@ -943,8 +957,7 @@ def _fetch_pr_chunk(repo: GitRepo, request: str, *, depth: int, skip_negotiation
                 *prefix,
                 "fetch",
                 "--quiet",
-                "--depth",
-                str(depth),
+                *_pr_fetch_depth_args(depth),
                 "--filter=tree:0",
                 "--no-tags",
                 "--no-write-fetch-head",

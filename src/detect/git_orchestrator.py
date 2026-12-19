@@ -69,6 +69,7 @@ from detect.pr_sidecar import (
     PrSidecar,
     merge_pr_metadata,
 )
+from detect.windows import GIT_INFINITE_DEPTH, is_unbounded
 from discover.pipeline import Deps
 from enrich.cloner import LOW_DISK_THRESHOLD_MB, MARKER_NAME, free_disk_mb
 from lib import audit, cancellation, progress
@@ -99,6 +100,8 @@ _PR_GATE_ENV = "GITCORPUS_PR_GATE"
 
 @dataclass(frozen=True)
 class GitScanConfig:
+    # Commit window: clone depth and default-branch history/branch walk.
+    # GIT_INFINITE_DEPTH (see detect.windows) means full history.
     depth: int = 100
     keep: bool = False
     scan_root: str = "clones"
@@ -108,6 +111,17 @@ class GitScanConfig:
     retry_delay: float = 1.0
     processes: int = 0
     pr_gate_permits: int = _DEFAULT_PR_GATE_PERMITS
+    # Commits walked per PR ref; None walks each PR as deep as ``depth``.
+    pr_depth: int | None = None
+
+    @property
+    def pr_walk_depth(self) -> int:
+        return self.depth if self.pr_depth is None else self.pr_depth
+
+    @property
+    def pr_fetch_depth(self) -> int:
+        # A full clone must not be made shallow by a depth-limited PR fetch.
+        return GIT_INFINITE_DEPTH if is_unbounded(self.depth) else self.pr_walk_depth
 
 
 def pr_gate_permits_from_env() -> int:
@@ -242,7 +256,8 @@ def _scan_one(
                 repo,
                 pack,
                 spec.agents,
-                depth=cfg.depth,
+                depth=cfg.pr_walk_depth,
+                fetch_depth=cfg.pr_fetch_depth,
                 attempts=cfg.attempts,
                 retry_delay=cfg.retry_delay,
                 gate=pr_gate,
@@ -577,9 +592,10 @@ def _failure_message(scan: _RepoScan) -> str:
     return f"{scan.full_name}: {scan.document['notes'][0]}"
 
 
-def _pr_window(spec: DetectOptions) -> int:
-    """The "last N pull requests" window, shared with the API channels."""
-    return max(1, int(spec.windows.get("prs", 100)))
+def _pr_window(spec: DetectOptions) -> int | None:
+    """The "last N pull requests" window, shared with the API channels (None = all)."""
+    value = spec.windows.get("prs", 100)
+    return None if value is None else max(1, int(value))
 
 
 def _is_monster(refs: RemoteRefs) -> bool:
@@ -1221,6 +1237,7 @@ def run_git_detection(
     field_stats: dict[str, object] = {
         "clone": {
             "depth": cfg.depth,
+            "pr_depth": cfg.pr_walk_depth,
             "keep": cfg.keep,
             "scanned": len(records),
             "resumed": resumed,

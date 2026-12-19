@@ -40,3 +40,13 @@ def test_describe_spec_includes_an_explicit_confidence_threshold():
 
     overridden = make_spec("", {"owner_country": "DE", "min_geo_confidence": "exact-iso"})
     assert describe_spec(overridden) == "owner country DE · country match: exact-iso"
+
+
+def test_last_commit_to_must_be_an_iso_date():
+    import pytest
+
+    from serve.virtual_params import VirtualFilterError, validate_virtual
+
+    assert validate_virtual("last_commit_to", "2026-11-15") == "2026-11-15"
+    with pytest.raises(VirtualFilterError):
+        validate_virtual("last_commit_to", "15/11/2026")

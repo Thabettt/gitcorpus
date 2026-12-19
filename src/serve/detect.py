@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,14 @@ from detect.token_pool import (
     TOKEN_MODE_SINGLE,
     DetectionTokenPool,
     token_mode_error,
+)
+from detect.windows import (
+    DEFAULT_WINDOW,
+    GRAPHQL_PAGE_SIZE,
+    WINDOW_NUMERIC_MAX,
+    git_depth,
+    parse_window_text,
+    window_label,
 )
 from discover.pipeline import Deps
 from enrich.cloner import CloneMode, estimate_clone, free_disk_mb
@@ -274,7 +283,8 @@ def build_detect_runner(engine: Engine) -> Runner:
                     spec,
                     pack,
                     config=GitScanConfig(
-                        depth=spec.clone_depth,
+                        depth=git_depth(spec.clone_depth),
+                        pr_depth=git_depth(spec.pr_commit_depth),
                         keep=spec.clone_keep,
                         timeout=clone_timeout_seconds(),
                         workers=settings.detect_concurrency,
@@ -483,6 +493,83 @@ def _candidate_count(engine: Engine, run_id: int) -> int:
     return int(count or 0)
 
 
+# Depth fields shown in the Scope section for every method: (form name, label).
+DEPTH_FIELDS = (
+    ("commit_depth", "Commit depth"),
+    ("pr_depth", "PR depth"),
+    ("pr_commit_depth", "Commits per PR"),
+)
+DEPTH_SUGGESTIONS = ("25", "50", "100", "250", "500", "1000", "max")
+
+
+def depth_inputs(
+    values: Mapping[str, object],
+) -> tuple[dict[str, int | None], dict[str, str], list[str]]:
+    """Read the three depth fields: (windows by field, raw text, errors).
+
+    Blank keeps the default of 100; ``max`` (or ``all``) means no cap. A
+    client that still posts only ``clone_depth`` keeps it as the commit depth.
+    """
+    parsed: dict[str, int | None] = {}
+    raw: dict[str, str] = {}
+    problems: list[str] = []
+    legacy_clone = str(values.get("clone_depth") or "").strip()
+    for name, label in DEPTH_FIELDS:
+        text = str(values.get(name) or "").strip()
+        if not text and name == "commit_depth" and legacy_clone:
+            text = legacy_clone
+        raw[name] = text or str(DEFAULT_WINDOW)
+        value = parse_window_text(text)
+        if isinstance(value, str) or (
+            isinstance(value, int) and not 1 <= value <= WINDOW_NUMERIC_MAX
+        ):
+            problems.append(
+                f"{label} must be a whole number from 1 to {WINDOW_NUMERIC_MAX:,} or max."
+            )
+            parsed[name] = DEFAULT_WINDOW
+        else:
+            parsed[name] = value
+    return parsed, raw, problems
+
+
+def _history_pages(
+    engine: Engine, run_id: int, repos: int, commit_window: int | None
+) -> tuple[float, bool]:
+    """Average 100-commit GraphQL pages per repo for a commit window.
+
+    Uses each repo's frozen commit count where known, so "max" is priced by
+    real history size. Returns (pages, exact) — exact is False when a Max
+    window met repos without a stored commit count.
+    """
+    if commit_window is not None and commit_window <= GRAPHQL_PAGE_SIZE:
+        return 1.0, True
+    if repos <= 0:
+        return 1.0, True
+    with engine.connect() as connection:
+        counts = list(
+            connection.scalars(
+                select(RunItem.commit_count)
+                .where(RunItem.run_id == run_id)
+                .order_by(RunItem.stargazers.desc().nullslast(), RunItem.repo_id)
+                .limit(repos)
+            )
+        )
+    if not counts:
+        return 1.0, True
+    exact = True
+    pages = 0
+    for count in counts:
+        if isinstance(count, int) and count >= 0:
+            commits = count if commit_window is None else min(count, commit_window)
+        elif commit_window is not None:
+            commits = commit_window
+        else:
+            exact = False
+            commits = GRAPHQL_PAGE_SIZE
+        pages += max(1, math.ceil(commits / GRAPHQL_PAGE_SIZE))
+    return pages / len(counts), exact
+
+
 def latest_detect_for_run(engine: Engine, run_id: int):
     with engine.connect() as connection:
         return (
@@ -507,6 +594,7 @@ def _options_context(
     selected_agents: list[str] | None = None,
     selected_channels: list[str] | None = None,
     scan_mode: str = "full",
+    depths: Mapping[str, str] | None = None,
 ) -> dict:
     summaries, pack_options = _pack_ui(engine)
     versions = [str(summary["version"]) for summary in summaries]
@@ -533,6 +621,9 @@ def _options_context(
         "channel_notes": CHANNEL_NOTES,
         "candidate_count": _candidate_count(engine, run_id),
         "scan_mode": scan_mode,
+        "depth_fields": DEPTH_FIELDS,
+        "depth_suggestions": DEPTH_SUGGESTIONS,
+        "depths": {name: (depths or {}).get(name, str(DEFAULT_WINDOW)) for name, _ in DEPTH_FIELDS},
         "errors": errors_,
         "hints": hints,
     }
@@ -840,13 +931,17 @@ def detect_detail_response(request: Request, engine: Engine, row) -> HTMLRespons
         )
     spec = row["filter_spec"] or {}
     result_summary = row["result_summary"] or {}
-    windows = spec.get("windows") or {"commits": 100, "prs": 100, "issues": 100}
+    windows = dict(spec.get("windows") or {"commits": 100, "prs": 100, "issues": 100})
     clone = spec.get("clone") or {}
-    depth = clone.get("depth")
     git_mode = spec.get("source") in ("git", "hybrid")
     hybrid_mode = spec.get("source") == "hybrid"
-    if git_mode and isinstance(depth, int) and not isinstance(depth, bool):
-        windows = {**windows, "commits": depth}
+    if git_mode and "depth" in clone:
+        windows["commits"] = clone.get("depth")
+    if "pr_commits" not in windows:
+        # Older specs: git walked each PR as deep as the clone; the API read 100.
+        windows["pr_commits"] = windows["commits"] if git_mode else DEFAULT_WINDOW
+    # Page text reads "all" for Max (null) windows.
+    windows = {key: window_label(value) for key, value in windows.items()}
     first_repo = (page_number - 1) * DETECTION_REPOS_PAGE_SIZE + 1
     last_repo = min(page_number * DETECTION_REPOS_PAGE_SIZE, total_repos)
     repos_label = f"repos {first_repo}–{last_repo} of {total_repos}"
@@ -1189,13 +1284,8 @@ def register_detect(
             except ValueError:
                 limit = 0
         submitted_scan_mode = "fast" if str(form.get("scan_mode") or "") == "fast" else "full"
-        raw_depth = str(form.get("clone_depth") or "").strip()
-        clone_depth: int | None = None
-        if raw_depth:
-            try:
-                clone_depth = int(raw_depth)
-            except ValueError:
-                clone_depth = 0
+        depth_values, depth_text, depth_errors = depth_inputs(form)
+        commit_depth = depth_values["commit_depth"]
         doc = {
             "version": 1,
             "kind": "detect",
@@ -1204,10 +1294,16 @@ def register_detect(
             "agents": submitted_agents or None,
             "channels": submitted_channels,
             "limit": limit,
-            "windows": {"commits": 100, "prs": 100, "issues": 100},
+            "windows": {
+                "commits": commit_depth,
+                "prs": depth_values["pr_depth"],
+                "issues": DEFAULT_WINDOW,
+                "pr_commits": depth_values["pr_commit_depth"],
+            },
             "source": str(form.get("source") or "api").strip(),
+            # The commit depth is also how deep git and hybrid runs clone.
             "clone": {
-                "depth": clone_depth if clone_depth is not None else 100,
+                "depth": commit_depth,
                 "keep": form.get("clone_keep") is not None,
             },
             "scan_mode": submitted_scan_mode,
@@ -1225,10 +1321,18 @@ def register_detect(
                     selected_agents=submitted_agents,
                     selected_channels=submitted_channels,
                     scan_mode=submitted_scan_mode,
+                    depths=depth_text,
                 ),
                 "csrf_token": request.state.csrf_token,
             }
 
+        if depth_errors:
+            return templates.TemplateResponse(
+                request,
+                "detect_options.html",
+                form_context(errors_=depth_errors, hints=[]),
+                status_code=400,
+            )
         try:
             spec = parse_detect_spec(doc)
         except DetectSpecError as exc:
@@ -1380,12 +1484,36 @@ def register_detect(
                 if channel in pack_channels and channel not in channels:
                     channels.append(channel)
         raw_limit = request.query_params.get("limit", "").strip()
-        raw_depth = request.query_params.get("clone_depth", "").strip()
-        depth = int(raw_depth) if raw_depth.isdigit() and int(raw_depth) > 0 else 100
+        windows, _depth_text, depth_errors = depth_inputs(request.query_params)
+        commit_window = windows["commit_depth"]
+        pr_window = windows["pr_depth"]
+        pr_commit_window = windows["pr_commit_depth"]
         keep = bool(request.query_params.get("clone_keep"))
         candidates = _candidate_count(engine, run_id)
         limit_value = int(raw_limit) if raw_limit.isdigit() and int(raw_limit) > 0 else None
         repos = min(candidates, limit_value) if limit_value is not None else candidates
+        history_pages, history_exact = _history_pages(engine, run_id, repos, commit_window)
+        # No PR counts are frozen, so a numeric window is priced at its full
+        # size and Max at the one-page floor (flagged below).
+        pr_pages = (
+            1.0 if pr_window is None else float(max(1, math.ceil(pr_window / GRAPHQL_PAGE_SIZE)))
+        )
+        depth_notes: list[str] = []
+        if not history_exact:
+            depth_notes.append(
+                "some repos have no stored commit count, so Max commit depth is priced at one"
+                " page each for them"
+            )
+        if pr_window is None:
+            depth_notes.append(
+                "Max PR depth reads every pull request; the cost shown is the floor, and repos"
+                " with long PR histories add one GraphQL call per 100 PRs"
+            )
+        if pr_commit_window is None or pr_commit_window > GRAPHQL_PAGE_SIZE:
+            depth_notes.append(
+                "past 100 commits per PR, each PR with more commits adds one GraphQL call per"
+                " extra 100 (not counted above)"
+            )
         settings = load_run_settings(engine)
         configured_tokens = len(load_tokens())
         pooled_mode = settings.api_token_mode == TOKEN_MODE_POOL4
@@ -1407,6 +1535,8 @@ def register_detect(
             structured_content=structured_content,
             scan_mode=scan_mode,
             seconds_per_repo=MEASURED_SECONDS_PER_REPO,
+            history_pages=history_pages,
+            pr_pages=pr_pages,
         )
         if structured_content and scan_mode == "full":
             api_estimate["fast_mode"] = estimate(
@@ -1417,6 +1547,8 @@ def register_detect(
                 structured_content=True,
                 scan_mode="fast",
                 seconds_per_repo=MEASURED_SECONDS_PER_REPO,
+                history_pages=history_pages,
+                pr_pages=pr_pages,
             )
         api_estimate["configured_tokens"] = configured_tokens
         api_estimate["token_mode"] = settings.api_token_mode
@@ -1440,7 +1572,10 @@ def register_detect(
             "estimated_mb": round(clone_estimate.estimated_mb, 1),
             "free_mb": round(free_mb, 1),
             "workers": workers,
-            "depth": depth,
+            "depth": window_label(commit_window),
+            "pr_depth": window_label(pr_window),
+            "pr_commit_depth": window_label(pr_commit_window),
+            "full_clone": commit_window is None,
             "keep": keep,
             "hours_low": round(clone_estimate.repos * 4.0 / effective_workers / 3600.0, 2),
             "hours_high": round(clone_estimate.repos * 12.0 / effective_workers / 3600.0, 2),
@@ -1455,6 +1590,9 @@ def register_detect(
                 "repos": repos,
                 "api": api_estimate,
                 "git": git_estimate,
+                "hybrid_calls": int(repos * pr_pages),
+                "depth_notes": depth_notes,
+                "depth_errors": depth_errors,
             },
         )
 

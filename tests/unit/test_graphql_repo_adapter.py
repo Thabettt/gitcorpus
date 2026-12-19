@@ -128,6 +128,18 @@ def test_parse_reads_default_branch_commit_count():
     assert parsed.values["911"].commit_count == 42
 
 
+def test_parse_reads_default_branch_last_commit_date():
+    adapter = RepoDetailsAdapter({"911": "octo/alpha"})
+    node = dict(NODE)
+    node["defaultBranchRef"] = {
+        "name": "main",
+        "target": {"history": {"totalCount": 42}, "committedDate": "2026-11-14T10:00:00Z"},
+    }
+    parsed = adapter.parse({"data": {"n0": node}}, {"n0": "911"})
+    assert parsed.values["911"].last_commit_at == "2026-11-14T10:00:00Z"
+    assert "committedDate" in adapter.build_query({"n0": "911"})
+
+
 def test_parse_empty_repository_reports_zero_commits():
     adapter = RepoDetailsAdapter({"911": "octo/alpha"})
     node = dict(NODE)

@@ -53,7 +53,7 @@ def test_allowed_top_level_is_the_documented_allowlist():
     }
 
 
-def test_virtual_table_has_exactly_the_eleven_virtuals():
+def test_virtual_table_has_exactly_the_twelve_virtuals():
     assert set(VIRTUAL_FILTERS) == {
         "min_stars",
         "team_topic",
@@ -62,6 +62,7 @@ def test_virtual_table_has_exactly_the_eleven_virtuals():
         "min_geo_confidence",
         "min_commits",
         "max_commits",
+        "last_commit_to",
         "min_language_bytes",
         "max_language_bytes",
         "min_loc",
@@ -78,6 +79,7 @@ def test_virtual_table_declares_the_documented_kinds():
         "min_geo_confidence": "enum",
         "min_commits": "int",
         "max_commits": "int",
+        "last_commit_to": "date",
         "min_language_bytes": "int",
         "max_language_bytes": "int",
         "min_loc": "int",

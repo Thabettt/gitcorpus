@@ -147,6 +147,9 @@ def _virtual_from_form(form: Mapping[str, str]) -> dict[str, object]:
         value = _clean(form, name)
         if value:
             virtual[name] = _int_or_raw(value)
+    last_commit_to = _clean(form, "last_commit_to")
+    if last_commit_to:
+        virtual["last_commit_to"] = last_commit_to
     team_topic = _clean(form, "team_topic")
     if team_topic:
         virtual["team_topic"] = team_topic

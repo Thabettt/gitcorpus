@@ -128,7 +128,7 @@
     </section>
     <section class="filter-section" id="detect-scope-section">
       <h2>Scope</h2>
-      <p class="muted">Detection walks the frozen result list in star order (most stars first). A top-N limit is useful for pilot runs; the estimate below updates as you change options — including the git clone depth and the kept-clones choice.</p>
+      <p class="muted">Detection walks the frozen result list in star order (most stars first). A top-N limit is useful for pilot runs; the depth fields set how much history each repo is read for, with every method. Type a number or <code>max</code> for no cap. The estimate below updates as you change options — including the depths and the kept-clones choice.</p>
       <div class="field-grid">
         <label class="field" for="detect-limit">
           <span class="field-label">Top-N repos</span>
@@ -140,11 +140,21 @@
           <input class="field-input" id="detect-scan-fast" type="checkbox" name="scan_mode" value="fast"{{ ' checked' if scan_mode == 'fast' }}>
           <span class="field-note muted">API method only. Skips reading every workflow and compose file in each repo, which roughly halves REST calls on schema-v2 packs. Same agents and channels; only content rules on broad paths (for example PR-Agent's workflow and compose checks) are skipped, and the run is labelled fast.</span>
         </label>
-        <label class="field" for="detect-clone-depth" data-git-field>
-          <span class="field-label">Clone depth (last N commits)</span>
-          <input class="field-input" id="detect-clone-depth" name="clone_depth" type="number" min="1" max="5000" value="100">
-          <span class="field-note muted">Git method only — the history each lean clone carries.</span>
+        {% set depth_notes = {
+          "commit_depth": "Latest N commits on the default branch. Git and hybrid also clone this deep; max reads (and clones) the full history.",
+          "pr_depth": "Most recent N pull requests. max reads every pull request the repo has.",
+          "pr_commit_depth": "Commits read from each of those pull requests. max reads every commit of each PR."
+        } %}
+        {% for name, label in depth_fields %}
+        <label class="field" for="detect-{{ name | replace('_', '-') }}">
+          <span class="field-label">{{ label }}</span>
+          <input class="field-input" id="detect-{{ name | replace('_', '-') }}" name="{{ name }}" type="text" list="detect-depth-options" value="{{ depths[name] }}" placeholder="100" autocomplete="off" spellcheck="false" pattern="\s*([1-9][0-9]*|[Mm][Aa][Xx]|[Aa][Ll][Ll])\s*" title="A whole number, or max for no cap">
+          <span class="field-note muted">{{ depth_notes[name] }}</span>
         </label>
+        {% endfor %}
+        <datalist id="detect-depth-options">
+          {% for value in depth_suggestions %}<option value="{{ value }}"></option>{% endfor %}
+        </datalist>
         <label class="field" data-git-field>
           <span class="field-label">Keep clones on disk</span>
           <input class="field-input" type="checkbox" name="clone_keep" value="true">
@@ -167,7 +177,7 @@
       <p class="muted">Starts a detect run on its own GitHub allowance. Progress, cancel, and resume work like any other run, and results land on the run’s detection page.</p>
     </div>
   </form>
-  <p class="muted detect-caveat">Depth is windowed: last 100 commits, most recent 100 PRs and issues — labelled as windowed, never presented as a census. Tier boundaries are documented in <code>docs/detection-tiers.md</code>. Detection is an undercount: agents that hide their traces are not visible.</p>
+  <p class="muted detect-caveat">Depth is windowed by the fields above (issues stay at the most recent 100) — labelled as windowed, never presented as a census unless a depth is max. Tier boundaries are documented in <code>docs/detection-tiers.md</code>. Detection is an undercount: agents that hide their traces are not visible.</p>
   <p><a href="/detections">All detections</a></p>
 </section>
 <script>

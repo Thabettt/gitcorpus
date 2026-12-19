@@ -880,11 +880,6 @@ input[type="file"]:hover::file-selector-button {
   background: var(--gc-surface-alt);
 }
 
-.data-table tbody tr[data-incomplete="true"] td,
-.data-table tbody tr.is-incomplete td {
-  background: color-mix(in srgb, var(--gc-down) 10%, var(--gc-surface));
-}
-
 .data-table tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -1413,7 +1408,8 @@ a.htmx-request,
   gap: 0.4rem;
 }
 
-#run-hash {
+#run-hash,
+.run-hash-wrap > [data-hash] {
   border: 1px solid var(--gc-border-strong);
   border-radius: 5px;
   padding: 0.2rem 0.5rem;
@@ -2225,7 +2221,8 @@ kbd {
 
 
 /* Live run progress */
-#run-clock-line {
+#run-clock-line,
+.run-facts {
   align-items: baseline;
   display: flex;
   flex-wrap: wrap;
@@ -4026,45 +4023,8 @@ kbd {
   display: inline;
 }
 
-/* Detection status: per-account API pool table */
-.pool-stats { margin-top: 0.75rem; max-width: 46rem; }
-.pool-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; margin-bottom: 0.35rem; }
-.pool-head strong { color: var(--gc-heading); }
-.pool-head .muted { font-size: 0.85em; }
-.pool-scroll { overflow-x: auto; }
-.pool-table { width: auto; border-collapse: collapse; font-size: 0.9em; font-variant-numeric: tabular-nums; }
-.pool-table th {
-  text-align: left;
-  font-weight: 600;
-  font-size: 0.8em;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--gc-muted);
-  padding: 0.3rem 0.6rem;
-  border-bottom: 1px solid var(--gc-border-strong);
-  white-space: nowrap;
-}
-.pool-table td { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--gc-border); white-space: nowrap; }
-.pool-table tbody tr:last-child td { border-bottom: 0; }
-.pool-table .num { text-align: right; }
-.pool-budget { display: inline-flex; align-items: center; gap: 0.5rem; }
-.pool-num { min-width: 3.2em; text-align: right; color: var(--gc-text); }
-.pool-meter {
-  display: inline-block;
-  width: 4.5rem;
-  height: 6px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--gc-border-strong) 55%, transparent);
-  overflow: hidden;
-}
-.pool-meter > span { display: block; height: 100%; background: var(--gc-accent); transition: width 0.4s ease; }
-.pool-budget.low .pool-num { color: var(--gc-warn); }
-.pool-budget.low .pool-meter > span { background: var(--gc-warn); }
+/* Detection status: a token's secondary rate-limit count */
 .pool-alert { color: var(--gc-down); font-weight: 600; }
-.pool-state { font-size: 0.85em; padding: 0.05rem 0.45rem; border-radius: 999px; }
-.pool-state.ok { color: var(--gc-ok); background: var(--gc-ok-bg); }
-.pool-state.warn { color: var(--gc-warn); background: var(--gc-warn-bg); }
-.pool-state.down { color: var(--gc-down); background: var(--gc-down-bg); }
 
 /* ── Guide ─────────────────────────────────────────────────────── */
 
@@ -4745,6 +4705,27 @@ kbd {
 .panel-head > .muted { max-width: 80ch; }
 .panel > p.muted { font-size: 0.88rem; line-height: 1.5; max-width: 80ch; }
 
+/* ── Detection page: the search page's status row, progress and token strip ── */
+.run-facts-row .run-status-action { margin: 0 0 0 auto; }
+#detect-status > .flag.error { margin: 0.6rem 0 0; }
+#detect-status > h2.run-subhead {
+  align-items: center;
+  color: var(--gc-heading);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 1.05rem;
+  font-weight: 650;
+  gap: 0.5rem;
+  margin: 0.9rem 0 0.5rem;
+}
+#detection-summary .cards .card h3 {
+  font-size: 0.8rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+#detection-summary .cards .card p { font-size: 1.35rem; font-weight: 650; line-height: 1.25; }
+
 /* ── Classic console look (Settings → Look). Re-dresses today's layouts in the
    instrument-console vocabulary. The readability fixes (one results scroll
    area, pill-sized row badges, grouped buttons, token stats, saved warnings)
@@ -4817,3 +4798,12 @@ kbd {
 [data-style="classic"] .check-text { font-weight: 650; }
 [data-style="classic"] .check-ok .check-state { display: none; }
 [data-style="classic"] .check-state::before { content: "— "; }
+
+/* detection summary cards keep their console micro-labels */
+[data-style="classic"] #detection-summary .cards .card h3 {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+[data-style="classic"] #detection-summary .cards .card p { font-size: 1.15rem; font-weight: 400; }

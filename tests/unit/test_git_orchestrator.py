@@ -626,12 +626,14 @@ def test_run_git_detection_passes_scan_knobs_to_the_pr_channel(clean_db, tmp_pat
         gate_reserved,
         session=None,
         pr_limit=None,
+        fetch_depth=None,
     ):
         captured.update(
             depth=depth,
             attempts=attempts,
             retry_delay=retry_delay,
             gate=gate,
+            fetch_depth=fetch_depth,
         )
         return ChannelResult(status="ok")
 
@@ -654,7 +656,13 @@ def test_run_git_detection_passes_scan_knobs_to_the_pr_channel(clean_db, tmp_pat
         clone_fn=clone,
         repo_factory=lambda dest, full_name=None: FakeRepo(happy_handler),
     )
-    assert captured == {"depth": 100, "attempts": 2, "retry_delay": 0.5, "gate": None}
+    assert captured == {
+        "depth": 100,
+        "attempts": 2,
+        "retry_delay": 0.5,
+        "gate": None,
+        "fetch_depth": 100,
+    }
 
 
 def test_run_git_detection_single_process_path_forwards_no_pr_gate(clean_db, tmp_path, monkeypatch):
@@ -682,6 +690,7 @@ def test_run_git_detection_single_process_path_forwards_no_pr_gate(clean_db, tmp
         gate_reserved,
         session=None,
         pr_limit=None,
+        fetch_depth=None,
     ):
         gates.append(gate)
         return ChannelResult(status="ok")
@@ -1274,6 +1283,7 @@ def test_admit_requeued_monster_is_not_re_probed(tmp_path, monkeypatch):
         gate_reserved,
         session=None,
         pr_limit=None,
+        fetch_depth=None,
     ):
         seen.append({"refs": refs, "gate_reserved": gate_reserved})
         return ChannelResult(status="ok")
@@ -1373,6 +1383,7 @@ def test_scan_one_releases_a_reserved_permit_in_finally(tmp_path, monkeypatch):
         gate_reserved,
         session=None,
         pr_limit=None,
+        fetch_depth=None,
     ):
         calls.append({"refs": refs, "gate_reserved": gate_reserved})
         return ChannelResult(status="ok")
@@ -1488,6 +1499,7 @@ def test_scan_one_shares_one_walk_session_across_file_history_and_pr(tmp_path, m
         gate_reserved,
         session=None,
         pr_limit=None,
+        fetch_depth=None,
     ):
         seen.append(("pr", session))
         return ChannelResult(status="ok")

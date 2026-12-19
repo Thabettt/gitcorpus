@@ -703,6 +703,23 @@ def _commit_handler(
     return handler
 
 
+def _last_commit_handler(rows_by_id: dict[int, dict], virtual: dict, skipped: dict):
+    until = str(virtual["last_commit_to"])
+
+    def handler(ids):
+        kept = []
+        for repo_id in ids:
+            value = rows_by_id[repo_id].get("last_commit_at")
+            if not isinstance(value, str) or not value:
+                skipped["last_commit"] += 1
+                continue
+            if value[:10] <= until:
+                kept.append(repo_id)
+        return kept, 0
+
+    return handler
+
+
 def _geo_handler(deps, rows_by_id, virtual, budget, hook, skipped, report, cfg):
     def handler(ids):
         rows = [rows_by_id[repo_id] for repo_id in ids]
@@ -816,6 +833,8 @@ def _enrich_handlers(
                     rows_by_id, virtual, commit_counts or {}, skipped
                 )
                 commits_claimed = True
+        elif step.field == "last_commit_to":
+            handlers[step.field] = _last_commit_handler(rows_by_id, virtual, skipped)
         elif step.field in ("min_language_bytes", "max_language_bytes"):
             if not language_bytes_claimed:
                 handlers[step.field] = _language_bytes_handler(
@@ -850,6 +869,8 @@ def _payload_item(row: dict, virtual: dict) -> RunPayloadItem:
         badges["has_dockerfile"] = row["has_dockerfile"]
     if "commit_count" in row:
         badges["commit_count"] = row["commit_count"]
+    if "last_commit_at" in row:
+        badges["last_commit_at"] = row["last_commit_at"]
     if "language_bytes" in row:
         badges["language_bytes"] = row["language_bytes"]
     return RunPayloadItem(
@@ -1044,8 +1065,11 @@ def _run_filter(
         count = hydration.commit_counts.get(str(row["id"]))
         if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
             row["commit_count"] = count
+        last_commit_at = hydration.last_commit_at.get(str(row["id"]))
+        if last_commit_at:
+            row["last_commit_at"] = last_commit_at
     budget = {"remaining": cfg.max_enrich}
-    skipped = {"geo": 0, "dockerfile": 0, "commits": 0, "language_bytes": 0}
+    skipped = {"geo": 0, "dockerfile": 0, "commits": 0, "language_bytes": 0, "last_commit": 0}
     started = time.perf_counter()
     enrich_hook = _audit_hook(deps, run_id=run_id, phase="enrich", ledger=ledger)
     geo_used = _resolve_owner_geo(
@@ -1095,6 +1119,11 @@ def _run_filter(
     if skipped["commits"] > 0:
         warnings.append(
             f"{skipped['commits']} repo(s) could not be checked for commit count; "
+            "results are incomplete"
+        )
+    if skipped["last_commit"] > 0:
+        warnings.append(
+            f"{skipped['last_commit']} repo(s) could not be checked for last commit date; "
             "results are incomplete"
         )
     if skipped["language_bytes"] > 0:

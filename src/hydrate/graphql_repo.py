@@ -27,7 +27,7 @@ _FIELDS = """    databaseId
     createdAt
     defaultBranchRef {
       name
-      target { ... on Commit { history(first: 1) { totalCount } } }
+      target { ... on Commit { committedDate history(first: 1) { totalCount } } }
     }
     primaryLanguage { name }
     languages(first: 10) { edges { size node { name } } }
@@ -54,6 +54,7 @@ class RepoDetails:
     full_name: str
     payload: dict
     commit_count: int | None = None
+    last_commit_at: str | None = None
     language_bytes: dict[str, int] = field(default_factory=dict)
 
 
@@ -163,6 +164,13 @@ def _commit_count(node: dict) -> int | None:
     return total if isinstance(total, int) and not isinstance(total, bool) else None
 
 
+def _last_commit_at(node: dict) -> str | None:
+    branch = node.get("defaultBranchRef")
+    target = branch.get("target") if isinstance(branch, dict) else None
+    value = target.get("committedDate") if isinstance(target, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 def _parent(node: dict) -> str | None:
     raw = node.get("parent")
     if not isinstance(raw, dict):
@@ -267,6 +275,7 @@ class RepoDetailsAdapter:
                     full_name=str(node.get("nameWithOwner") or ""),
                     payload=_payload(repo_id, node),
                     commit_count=_commit_count(node),
+                    last_commit_at=_last_commit_at(node),
                     language_bytes=_language_bytes(node),
                 )
             except ValueError as exc:

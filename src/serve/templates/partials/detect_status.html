@@ -1,68 +1,69 @@
+{%- macro num(value) -%}{{ '{:,}'.format(value) if value is number else value }}{%- endmacro -%}
 <div id="detect-status" aria-live="polite" data-status="{{ run.status }}"{% if run.polling %} hx-get="/partials/detections/{{ run.id }}/status" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML"{% endif %}>
-  <div class="run-status-line">
+  <div class="run-status-line run-facts-row">
     <span class="pill {{ run.status }}" data-status="{{ run.status }}">{% if cancelling and run.status in ('queued', 'running') %}Stopping…{% else %}{{ status_label(run.status) }}{% endif %}</span>
-    {% if run.progress %}
-    <span class="muted">{{ run.progress.label }} — {{ run.progress.done }}{% if run.progress.total %} / {{ run.progress.total }}{% endif %}</span>
+    <dl class="run-facts">
+      <div>
+        <dt>Time elapsed</dt>
+        <dd id="run-elapsed">{{ run.elapsed if run.elapsed else "—" }}</dd>
+      </div>
+      {% if result_summary and result_summary.repos_scanned %}
+      <div>
+        <dt>Scanned</dt>
+        <dd>{{ num(result_summary.repos_scanned) }}</dd>
+      </div>
+      <div>
+        <dt>With signals</dt>
+        <dd>{{ num(result_summary.repos_with_signal) }}</dd>
+      </div>
+      {% if result_summary.repos_unavailable %}
+      <div>
+        <dt>Unavailable</dt>
+        <dd>{{ num(result_summary.repos_unavailable) }}</dd>
+      </div>
+      {% endif %}
+      {% endif %}
+    </dl>
+    {% if run.status in ('queued', 'running') %}
+    {% if cancelling %}
+    <span class="muted">Stopping — finishing the current repos…</span>
+    {% else %}
+    <form class="inline-form run-status-action" method="post" action="/runs/{{ run.id }}/cancel" onsubmit="return confirm('Stop this detection? You can resume it later.');">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <button class="button danger" type="submit">Stop detection</button>
+    </form>
+    {% endif %}
+    {% elif run.status in ('failed', 'partial', 'cancelled') %}
+    <form class="inline-form run-status-action" method="post" action="/runs/{{ run.id }}/resume">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <button class="button primary" type="submit">Resume</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if run.error %}<p class="flag error">{{ run.error }}</p>{% endif %}
+  {% if run.progress %}
+  <div class="run-progress">
+    <span class="run-progress-phase">{{ run.progress.label }}…</span>
+    <span class="run-progress-numbers">{{ num(run.progress.done) }}{% if run.progress.total %} / {{ num(run.progress.total) }}{% endif %}</span>
     {% if run.progress.percent is not none %}
     <span class="progress-track" role="progressbar" aria-label="Detection progress" aria-valuenow="{{ run.progress.percent }}" aria-valuemin="0" aria-valuemax="100"><span class="progress-fill" style="width: {{ run.progress.percent }}%"></span></span>
     {% endif %}
-    {% if run.progress.eta %}<span class="muted">est. {{ run.progress.eta }} left{% if run.progress.eta_provisional %} (provisional; can speed up){% endif %}</span>{% else %}<span class="muted">estimating…</span>{% endif %}
-    {% endif %}
-    {% if run.error %}<span class="flag error">{{ run.error }}</span>{% endif %}
+    <span class="muted">{% if run.progress.eta %}est. {{ run.progress.eta }} left{% if run.progress.eta_provisional %} (provisional; can speed up){% endif %}{% else %}estimating…{% endif %}</span>
   </div>
-  {% if result_summary and result_summary.repos_scanned %}
-  <p class="muted">{{ result_summary.repos_scanned }} repos scanned · {{ result_summary.repos_with_signal }} with signals{% if result_summary.repos_unavailable %} · {{ result_summary.repos_unavailable }} unavailable{% endif %}</p>
   {% endif %}
   {% set token_pool = result_summary.get('token_pool') if result_summary else none %}
   {% if token_pool and token_pool.accounts %}
-  {% macro budget(value) -%}
-    {%- if value is none -%}<span class="muted">—</span>
-    {%- else -%}
-    {%- set pct = [[(value / 50.0)|round(0, 'floor'), 0]|max, 100]|min -%}
-    <span class="pool-budget{% if value <= 400 %} low{% endif %}"><span class="pool-num">{{ value }}</span><span class="pool-meter" aria-hidden="true"><span style="width: {{ pct }}%"></span></span></span>
-    {%- endif -%}
-  {%- endmacro %}
-  <div class="pool-stats">
-    <div class="pool-head">
-      <strong>API pool</strong>
-      <span class="muted">calls left this hour (of 5,000) per account</span>
-      {% if token_pool.global_cooldown_seconds %}<span class="flag warn">global cooldown {{ token_pool.global_cooldown_seconds }}s</span>{% endif %}
+  <h2 class="run-subhead">Tokens{% if token_pool.global_cooldown_seconds %} <span class="flag warn">global cooldown {{ token_pool.global_cooldown_seconds }}s</span>{% endif %}</h2>
+  <div class="run-tally token-tally" id="detect-token-pool">
+    {% for account in token_pool.accounts %}
+    {%- set left = account.graphql_remaining -%}{%- set rest = account.core_remaining -%}{%- set cooling = account.cooldown_seconds or 0 -%}{%- set limits = account.secondary_hits or 0 -%}{%- set errors5xx = account.transient_hits or 0 -%}
+    <div class="tally-cell token-cell{% if account.disabled %} is-down{% elif cooling %} is-cooling{% endif %}">
+      <span class="tally-label">Token {{ loop.index }} <span class="token-state">{% if account.disabled %}disabled{% elif cooling %}cooling {{ cooling|round|int }}s{% else %}ok{% endif %}</span></span>
+      <strong class="tally-value">{{ num(left) if left is not none else '—' }}</strong>
+      <span class="token-meter{% if left is not none and left <= 400 %} low{% endif %}" aria-hidden="true"><span style="width: {{ ([[((left or 0) / 50.0)|round(0, 'floor'), 0]|max, 100]|min) if left is not none else 0 }}%"></span></span>
+      <span class="count-explain muted">GraphQL points left · REST {{ num(rest) if rest is not none else '—' }} left · {{ account.active or 0 }}/{{ account.active_limit or 0 }} in flight{% if limits %} · <span class="pool-alert">{{ limits }} limit{{ 's' if limits != 1 }}</span>{% endif %}{% if errors5xx %} · {{ errors5xx }} 5xx{% endif %}</span>
     </div>
-    <div class="pool-scroll">
-      <table class="pool-table">
-        <thead>
-          <tr><th scope="col">Account</th><th scope="col">REST</th><th scope="col">GraphQL</th><th scope="col" class="num">Workers</th><th scope="col" class="num" title="GitHub server errors (retried)">5xx</th><th scope="col" class="num" title="Secondary rate-limit responses">Limits</th><th scope="col">Status</th></tr>
-        </thead>
-        <tbody>
-          {% for account in token_pool.accounts %}
-          <tr>
-            <td>{{ loop.index }}</td>
-            <td>{{ budget(account.core_remaining) }}</td>
-            <td>{{ budget(account.graphql_remaining) }}</td>
-            <td class="num">{{ account.active }}/{{ account.active_limit }}</td>
-            <td class="num">{{ account.transient_hits|default(0) }}</td>
-            <td class="num{% if account.secondary_hits %} pool-alert{% endif %}">{{ account.secondary_hits|default(0) }}</td>
-            <td>{% if account.disabled %}<span class="pool-state down">disabled</span>{% elif account.cooldown_seconds %}<span class="pool-state warn">cooling {{ account.cooldown_seconds }}s</span>{% else %}<span class="pool-state ok">ok</span>{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    {% endfor %}
   </div>
-  {% endif %}
-  {% if run.status in ('queued', 'running') %}
-  {% if cancelling %}
-  <p class="muted">Stopping — finishing the current repos…</p>
-  {% else %}
-  <form class="inline-form" method="post" action="/runs/{{ run.id }}/cancel" onsubmit="return confirm('Stop this detection? You can resume it later.');">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}">
-    <button class="button danger" type="submit">Stop detection</button>
-  </form>
-  {% endif %}
-  {% elif run.status in ('failed', 'partial', 'cancelled') %}
-  <form class="inline-form" method="post" action="/runs/{{ run.id }}/resume">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}">
-    <button class="button primary" type="submit">Resume</button>
-  </form>
   {% endif %}
 </div>
