@@ -17,13 +17,13 @@
       </tr>
       <tr class="{% if selected == 'git' %}estimate-selected{% endif %}">
         <td><strong>Local clone (git)</strong>{% if selected == 'git' %} — selected{% endif %}</td>
-        <td>≈{{ git.estimated_mb }} MB of lean clones ({{ git.free_mb }} MB free)</td>
+        <td>≈{{ git.estimated_mb }} MB of lean clones ({{ git.free_mb }} MB free){% if git.full_clone %}<br><span class="muted">more with max commit depth: full-history clones</span>{% endif %}</td>
         <td>≈{{ git.hours_low }}–{{ git.hours_high }} h at up to {{ git.workers }} workers</td>
         <td>{% if git.keep %}≈{{ git.estimated_mb }} MB kept on disk{% else %}&lt;1 GB peak (each clone deleted after its scan){% endif %}</td>
       </tr>
       <tr class="{% if selected == 'hybrid' %}estimate-selected{% endif %}">
         <td><strong>Hybrid (git + PR metadata)</strong>{% if selected == 'hybrid' %} — selected{% endif %}</td>
-        <td>Git cost above + {{ repos }} GraphQL calls (≈{{ repos }} points, spread over {{ api.configured_tokens }} token{% if api.configured_tokens != 1 %}s{% endif %})</td>
+        <td>Git cost above + {{ hybrid_calls }} GraphQL calls (≈{{ hybrid_calls }} points, spread over {{ api.configured_tokens }} token{% if api.configured_tokens != 1 %}s{% endif %})</td>
         <td>Same as local clone while the tokens keep pace (≈5,000 repos/hour each; PR metadata is fetched in parallel)</td>
         <td>Same as local clone</td>
       </tr>
@@ -35,10 +35,16 @@
   {% if not api.pool_ready %}
   <p class="flag warn">{% if api.token_mode == "pool4" %}Four-account API mode needs exactly four configured tokens{% else %}Single-token API mode needs at least one configured token{% endif %}; {{ api.configured_tokens }} are available. Change the mode under System → Limits or update the environment credentials.</p>
   {% endif %}
+  {% if depth_errors %}
+  <p class="flag warn">{{ depth_errors | join(" ") }} The estimate uses 100 for that field.</p>
+  {% endif %}
+  {% if depth_notes %}
+  <p class="flag warn">Depth: {{ depth_notes | join("; ") }}.</p>
+  {% endif %}
   {% if git.warnings %}
   <p class="flag warn">Local clone: {{ git.warnings | join("; ") }}</p>
   {% endif %}
   <p class="muted">API time is the slower of the hourly quota and response time (about {{ api.seconds_per_repo | int }} s per repo per worker, measured){% if api.fast_mode %}; this pack reads every workflow and compose file in full mode, which is what fast mode skips{% endif %}.</p>
-  <p class="muted">Clone options: depth {{ git.depth }} commits · {{ "clones kept on disk" if git.keep else "clones deleted after each scan" }}.</p>
+  <p class="muted">Depth: {{ git.depth }} commits · {{ git.pr_depth }} PRs · {{ git.pr_commit_depth }} commits per PR · {{ "clones kept on disk" if git.keep else "clones deleted after each scan" }}.</p>
   <p class="muted">Git time assumes 4–12 s of transport and scan work per repo with at most 32 effective workers; repos with very large PR histories skew toward the high end. Sizes come from the corpus's stored repo sizes. Real times vary with machine performance and network conditions — a stable internet connection matters more than CPU speed.</p>
 </div>

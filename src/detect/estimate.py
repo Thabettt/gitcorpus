@@ -45,8 +45,14 @@ def estimate(
     structured_content: bool = False,
     scan_mode: str = "full",
     seconds_per_repo: float | None = None,
+    history_pages: float = 1.0,
+    pr_pages: float = 1.0,
 ) -> dict:
     """Calls/time estimate.
+
+    ``history_pages`` and ``pr_pages`` are the average GraphQL pages per repo
+    for the commit and PR windows (100 nodes a page); 1.0 is the default
+    100-commit / 100-PR window.
 
     The quota bound (points per hour per token) does not change with
     `concurrency`. When `seconds_per_repo` is given, a latency bound
@@ -70,12 +76,14 @@ def estimate(
             per_channel[channel] = calls
     graphql_calls = 0.0
     graphql_points = 0.0
-    for members, _owner, point_cost in _GRAPHQL_GROUPS:
+    pages_by_owner = {"author": max(1.0, history_pages), "pr_metadata": max(1.0, pr_pages)}
+    for members, owner, point_cost in _GRAPHQL_GROUPS:
         picked = [channel for channel in members if channel in selected]
         if picked:
-            graphql_calls += candidates
-            graphql_points += candidates * point_cost
-            per_channel[picked[0]] = per_channel.get(picked[0], 0.0) + 1.0
+            pages = pages_by_owner.get(owner, 1.0)
+            graphql_calls += candidates * pages
+            graphql_points += candidates * point_cost * pages
+            per_channel[picked[0]] = per_channel.get(picked[0], 0.0) + pages
     hourly_per_token = _POINTS_PER_HOUR - (_FOUR_TOKEN_RESERVE if tokens == 4 else 0.0)
     quota_hours = max(rest_calls, graphql_points) / (hourly_per_token * tokens)
     latency_hours = (

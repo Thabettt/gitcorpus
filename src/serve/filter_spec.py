@@ -349,6 +349,8 @@ def _describe_virtual(name: str, value: object, virtual: Mapping[str, object]) -
         return _describe_count("stars", f">={value}")
     if name == "team_topic":
         return f"topic {value}"
+    if name == "last_commit_to":
+        return f"last commit on default branch by {value}"
     if name == "has_dockerfile":
         return "has Dockerfile" if value else "no Dockerfile"
     if name == "owner_country":

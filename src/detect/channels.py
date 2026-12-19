@@ -28,6 +28,7 @@ from detect.content_attribution import CONTENT_CHANNEL, classify_agents_md
 from detect.gitignore import gitignore_evidence
 from detect.packs import Pack
 from detect.structured import content_candidates, declared_literal_paths, evaluate_file_rules
+from detect.windows import GRAPHQL_PAGE_SIZE, first_page_size, window_label, window_span
 from discover.pipeline import Deps
 from enrich.trees_first import FilePresence, fetch_tree
 from lib import audit
@@ -604,6 +605,31 @@ query($owner: String!, $name: String!, $limit: Int!) {
 }
 """
 
+# Windows past one GraphQL page (or "Max") walk history 100 commits at a time.
+_HISTORY_PAGED_QUERY = """
+query($owner: String!, $name: String!, $limit: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    object(expression: "HEAD") {
+      ... on Commit {
+        history(first: $limit, after: $after) {
+          totalCount
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            oid
+            committedDate
+            message
+            author { name email user { login } }
+            committer { name email user { login } }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost limit used remaining resetAt }
+}
+"""
+
 
 def _graphql(
     deps: Deps, query: str, variables: dict, *, on_response: OnResponse
@@ -728,23 +754,101 @@ def _person_entry(
     }
 
 
+def _paged_history(
+    deps: Deps, owner: str, name: str, *, limit: int | None, on_response: OnResponse
+) -> _GraphQLResponse:
+    """Default-branch history beyond one page; ``limit=None`` reads all of it.
+
+    A page that fails after earlier pages succeeded keeps what was read and
+    reports the run partial, so a long walk never discards its progress.
+    """
+    nodes: list[object] = []
+    cursor: str | None = None
+    first: _GraphQLResponse | None = None
+    total: object = None
+    while limit is None or len(nodes) < limit:
+        requested = first_page_size(None if limit is None else limit - len(nodes))
+        outcome = _graphql(
+            deps,
+            _HISTORY_PAGED_QUERY,
+            {"owner": owner, "name": name, "limit": requested, "after": cursor},
+            on_response=on_response,
+        )
+        if outcome.payload is None or outcome.status != "ok":
+            if first is None:
+                return outcome
+            return _merge_history(first, nodes, total, outcome.status, outcome.note, outcome)
+        if first is None:
+            first = outcome
+        repository = (outcome.payload.get("data") or {}).get("repository")
+        if not isinstance(repository, Mapping):
+            return outcome if not nodes else _merge_history(first, nodes, total, "ok", None)
+        history = (repository.get("object") or {}).get("history") or {}
+        total = history.get("totalCount", total)
+        page_nodes = history.get("nodes") or []
+        nodes.extend(page_nodes)
+        page_info = history.get("pageInfo") or {}
+        next_cursor = page_info.get("endCursor")
+        if (
+            not page_nodes
+            or not page_info.get("hasNextPage")
+            or not isinstance(next_cursor, str)
+            or next_cursor == cursor
+        ):
+            break
+        cursor = next_cursor
+    assert first is not None
+    if limit is not None:
+        del nodes[limit:]
+    return _merge_history(first, nodes, total, "ok", None)
+
+
+def _merge_history(
+    first: _GraphQLResponse,
+    nodes: list[object],
+    total: object,
+    status: str,
+    note: str | None,
+    failed: _GraphQLResponse | None = None,
+) -> _GraphQLResponse:
+    payload = dict(first.payload or {})
+    data = dict(payload.get("data") or {})
+    repository = dict(data.get("repository") or {})
+    head = dict(repository.get("object") or {})
+    head["history"] = {"totalCount": total, "nodes": nodes}
+    repository["object"] = head
+    data["repository"] = repository
+    payload["data"] = data
+    if status == "ok":
+        return _GraphQLResponse(payload, "ok", None)
+    return _GraphQLResponse(
+        payload,
+        "partial",
+        f"history stopped after {len(nodes)} commits: {note or 'graphql error'}",
+        failed.failure_kind if failed is not None else FailureKind.RETRYABLE,
+    )
+
+
 def detect_history(
     deps: Deps,
     full_name: str,
     pack: Pack,
     *,
-    limit: int = 100,
+    limit: int | None = 100,
     agents: frozenset[str] | None = None,
     on_response: OnResponse = None,
 ) -> dict[str, ChannelResult]:
     owner, _, name = full_name.partition("/")
     try:
-        outcome = _graphql(
-            deps,
-            _HISTORY_QUERY,
-            {"owner": owner, "name": name, "limit": limit},
-            on_response=on_response,
-        )
+        if limit is not None and limit <= GRAPHQL_PAGE_SIZE:
+            outcome = _graphql(
+                deps,
+                _HISTORY_QUERY,
+                {"owner": owner, "name": name, "limit": limit},
+                on_response=on_response,
+            )
+        else:
+            outcome = _paged_history(deps, owner, name, limit=limit, on_response=on_response)
     except (PartialResultsError, ThrottledError, httpx.HTTPError) as exc:
         return {
             key: ChannelResult(
@@ -883,7 +987,7 @@ def detect_history(
         "bot": ChannelResult(
             hits=tuple(bot_hits),
             status=status,
-            note="window: last 100 commits; generic bot evidence only",
+            note=f"window: {window_span(limit, 'last')} commits; generic bot evidence only",
             failure_kind=outcome.failure_kind,
         ),
     }
@@ -920,6 +1024,38 @@ query(
 }
 """
 
+
+def _pr_query(commit_page: int = GRAPHQL_PAGE_SIZE, *, commit_cursor: bool = False) -> str:
+    """The PR query with a per-PR commit page size.
+
+    The default is byte-identical to ``_PR_QUERY``; ``commit_cursor`` adds the
+    page info needed to read past the first page of a PR's commits.
+    """
+    if commit_page == GRAPHQL_PAGE_SIZE and not commit_cursor:
+        return _PR_QUERY
+    page_info = "\n          pageInfo { hasNextPage endCursor }" if commit_cursor else ""
+    return _PR_QUERY.replace(
+        "        commits(first: 100) {\n",
+        f"        commits(first: {int(commit_page)}) {{{page_info}\n",
+        1,
+    )
+
+
+# Follow-up pages of one PR's commits, for per-PR depths beyond one page.
+_PR_COMMITS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $limit: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      commits(first: $limit, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { commit { oid author { user { login } } } }
+      }
+    }
+  }
+  rateLimit { cost limit used remaining resetAt }
+}
+"""
+
 # Hybrid (git + PR metadata) mode: the clone already holds every commit, so the
 # API is asked only for what git cannot see — PR descriptions, authors, head
 # branch names, labels and creation dates. No commits, comments or reviews, so
@@ -928,6 +1064,27 @@ _PR_METADATA_QUERY = """
 query($owner: String!, $name: String!, $limit: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: $limit, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes {
+        number
+        createdAt
+        headRefName
+        bodyText
+        author { login }
+        isCrossRepository
+        authorAssociation
+        labels(first: 20) { nodes { name } }
+      }
+    }
+  }
+  rateLimit { cost limit used remaining resetAt }
+}
+"""
+
+_PR_METADATA_PAGED_QUERY = """
+query($owner: String!, $name: String!, $limit: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: $limit, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         number
         createdAt
@@ -1029,33 +1186,41 @@ def _paged_pr_payload(
     owner: str,
     name: str,
     *,
-    limit: int,
+    limit: int | None,
     page_size: int,
     comment_bodies: bool,
     reviews: bool,
     on_response: OnResponse,
+    query: str = _PR_QUERY,
+    keep_partial: bool = False,
 ) -> _GraphQLResponse:
+    """PRs newest first, ``page_size`` at a time; ``limit=None`` reads every PR.
+
+    With ``keep_partial`` a page failing after earlier pages keeps the PRs read
+    so far and reports partial; otherwise the failure is returned as is.
+    """
     nodes: list[object] = []
     seen_numbers: set[object] = set()
     cursor: str | None = None
     repository_fields: dict[str, object] | None = None
-    while len(nodes) < limit:
-        requested = min(page_size, limit - len(nodes))
-        outcome = _graphql(
-            deps,
-            _PR_QUERY,
-            {
-                "owner": owner,
-                "name": name,
-                "limit": requested,
-                "after": cursor,
-                "commentBodies": comment_bodies,
-                "reviews": reviews,
-            },
-            on_response=on_response,
-        )
+    stopped: _GraphQLResponse | None = None
+    while limit is None or len(nodes) < limit:
+        requested = page_size if limit is None else min(page_size, limit - len(nodes))
+        variables: dict[str, object] = {
+            "owner": owner,
+            "name": name,
+            "limit": requested,
+            "after": cursor,
+        }
+        if query is not _PR_METADATA_PAGED_QUERY:
+            variables["commentBodies"] = comment_bodies
+            variables["reviews"] = reviews
+        outcome = _graphql(deps, query, variables, on_response=on_response)
         payload = outcome.payload
         if payload is None or outcome.status != "ok":
+            if keep_partial and repository_fields is not None and nodes:
+                stopped = outcome
+                break
             return outcome
         data = payload.get("data")
         repository = data.get("repository") if isinstance(data, Mapping) else None
@@ -1092,7 +1257,7 @@ def _paged_pr_payload(
                 continue
             seen_numbers.add(marker)
             nodes.append(node)
-            if len(nodes) >= limit:
+            if limit is not None and len(nodes) >= limit:
                 break
         page_info = connection.get("pageInfo")
         if not isinstance(page_info, Mapping) or not page_info.get("hasNextPage"):
@@ -1113,8 +1278,16 @@ def _paged_pr_payload(
             "missing graphql repository",
             FailureKind.RETRYABLE,
         )
-    repository_fields["pullRequests"] = {"nodes": nodes[:limit]}
-    return _GraphQLResponse({"data": {"repository": repository_fields}}, "ok", None)
+    repository_fields["pullRequests"] = {"nodes": nodes if limit is None else nodes[:limit]}
+    merged = {"data": {"repository": repository_fields}}
+    if stopped is not None:
+        return _GraphQLResponse(
+            merged,
+            "partial",
+            f"PRs stopped after {len(nodes)}: {stopped.note or 'graphql error'}",
+            stopped.failure_kind or FailureKind.RETRYABLE,
+        )
+    return _GraphQLResponse(merged, "ok", None)
 
 
 def _fetch_pr_payload(
@@ -1122,30 +1295,49 @@ def _fetch_pr_payload(
     owner: str,
     name: str,
     *,
-    limit: int,
+    limit: int | None,
     comment_bodies: bool,
     reviews: bool,
     on_response: OnResponse,
+    query: str = _PR_QUERY,
 ) -> _GraphQLResponse:
-    outcome = _graphql(
-        deps,
-        _PR_QUERY,
-        {
-            "owner": owner,
-            "name": name,
-            "limit": limit,
-            "after": None,
-            "commentBodies": comment_bodies,
-            "reviews": reviews,
-        },
-        on_response=on_response,
-    )
+    if limit is not None and limit <= GRAPHQL_PAGE_SIZE:
+        outcome = _graphql(
+            deps,
+            query,
+            {
+                "owner": owner,
+                "name": name,
+                "limit": limit,
+                "after": None,
+                "commentBodies": comment_bodies,
+                "reviews": reviews,
+            },
+            on_response=on_response,
+        )
+    else:
+        # GitHub serves at most 100 PRs per page, so larger windows (and Max)
+        # page from the start.
+        outcome = _paged_pr_payload(
+            deps,
+            owner,
+            name,
+            limit=limit,
+            page_size=GRAPHQL_PAGE_SIZE,
+            comment_bodies=comment_bodies,
+            reviews=reviews,
+            on_response=on_response,
+            query=query,
+        )
     if outcome.payload is not None and outcome.status == "ok":
         return outcome
     if outcome.status == "unavailable":
         return outcome
     original = outcome
+    large_window = limit is None or limit > GRAPHQL_PAGE_SIZE
     for page_size in _PR_FALLBACK_PAGE_SIZES:
+        # On the last, smallest page size a long walk keeps what it read.
+        keep_partial = large_window and page_size == _PR_FALLBACK_PAGE_SIZES[-1]
         paged = _paged_pr_payload(
             deps,
             owner,
@@ -1155,10 +1347,77 @@ def _fetch_pr_payload(
             comment_bodies=comment_bodies,
             reviews=reviews,
             on_response=on_response,
+            query=query,
+            keep_partial=keep_partial,
         )
-        if paged.payload is not None and paged.status == "ok":
+        if paged.payload is not None and (paged.status == "ok" or keep_partial):
             return paged
     return original
+
+
+def _extend_pr_commits(
+    deps: Deps,
+    owner: str,
+    name: str,
+    payload: dict,
+    *,
+    commit_limit: int | None,
+    on_response: OnResponse,
+) -> str | None:
+    """Read further pages of each PR's commits, up to ``commit_limit`` (None = all).
+
+    Mutates the PR nodes in ``payload`` in place. Returns a note when a page
+    failed (the PR keeps the commits already read), else None.
+    """
+    repository = (payload.get("data") or {}).get("repository")
+    if not isinstance(repository, Mapping):
+        return None
+    failures: list[str] = []
+    for node in (repository.get("pullRequests") or {}).get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        commits = node.get("commits")
+        if not isinstance(commits, dict):
+            continue
+        collected = list(commits.get("nodes") or [])
+        page_info = commits.get("pageInfo") or {}
+        cursor = page_info.get("endCursor")
+        more = bool(page_info.get("hasNextPage"))
+        while (
+            more
+            and isinstance(cursor, str)
+            and (commit_limit is None or len(collected) < commit_limit)
+        ):
+            remaining = None if commit_limit is None else commit_limit - len(collected)
+            outcome = _graphql(
+                deps,
+                _PR_COMMITS_QUERY,
+                {
+                    "owner": owner,
+                    "name": name,
+                    "number": node.get("number"),
+                    "limit": first_page_size(remaining),
+                    "after": cursor,
+                },
+                on_response=on_response,
+            )
+            pr = ((outcome.payload or {}).get("data") or {}).get("repository") or {}
+            connection = (pr.get("pullRequest") or {}).get("commits") if pr else None
+            if outcome.status != "ok" or not isinstance(connection, Mapping):
+                failures.append(f"#{node.get('number')}: {outcome.note or 'no commits page'}")
+                break
+            page = connection.get("nodes") or []
+            collected.extend(page)
+            next_info = connection.get("pageInfo") or {}
+            next_cursor = next_info.get("endCursor")
+            more = bool(next_info.get("hasNextPage")) and bool(page) and next_cursor != cursor
+            cursor = next_cursor
+        if commit_limit is not None:
+            del collected[commit_limit:]
+        node["commits"] = {"nodes": collected}
+    if not failures:
+        return None
+    return f"{len(failures)} PR commit list(s) cut short (e.g. {failures[0]})"
 
 
 def detect_prs(
@@ -1166,12 +1425,16 @@ def detect_prs(
     full_name: str,
     pack: Pack,
     *,
-    limit: int = 100,
+    limit: int | None = 100,
     agents: frozenset[str] | None = None,
     channels: frozenset[str] | None = None,
     on_response: OnResponse = None,
+    commit_limit: int | None = GRAPHQL_PAGE_SIZE,
 ) -> ChannelResult:
     owner, _, name = full_name.partition("/")
+    # Per-PR commits beyond one page are read with follow-up queries.
+    commit_cursor = commit_limit is None or commit_limit > GRAPHQL_PAGE_SIZE
+    commit_extension_note: str | None = None
     try:
         outcome = _fetch_pr_payload(
             deps,
@@ -1183,7 +1446,17 @@ def detect_prs(
             # original query cost and evidence.
             reviews=pack.schema_version >= 2,
             on_response=on_response,
+            query=_pr_query(first_page_size(commit_limit), commit_cursor=commit_cursor),
         )
+        if commit_cursor and outcome.payload is not None and outcome.status == "ok":
+            commit_extension_note = _extend_pr_commits(
+                deps,
+                owner,
+                name,
+                outcome.payload,
+                commit_limit=commit_limit,
+                on_response=on_response,
+            )
     except (PartialResultsError, ThrottledError, httpx.HTTPError) as exc:
         return ChannelResult(
             status="partial",
@@ -1213,7 +1486,11 @@ def detect_prs(
     if gql_status != "ok":
         status, note = "partial", gql_note
     else:
-        note = "window: most recent 100 PRs"
+        note = f"window: {window_span(limit, 'most recent')} PRs"
+        if commit_limit != GRAPHQL_PAGE_SIZE:
+            note += f"; {window_label(commit_limit)} commits per PR"
+        if commit_extension_note:
+            status, note = "partial", f"{note}; {commit_extension_note}"
     hits = match_pr_metadata(pack, prs, agents, forge="github") + match_pr_authors(
         pack, prs, agents, forge="github"
     )
@@ -1271,7 +1548,7 @@ def detect_pr_metadata(
     full_name: str,
     pack: Pack,
     *,
-    limit: int = 100,
+    limit: int | None = 100,
     agents: frozenset[str] | None = None,
     on_response: OnResponse = None,
 ) -> ChannelResult:
@@ -1283,12 +1560,26 @@ def detect_pr_metadata(
     """
     owner, _, name = full_name.partition("/")
     try:
-        outcome = _graphql(
-            deps,
-            _PR_METADATA_QUERY,
-            {"owner": owner, "name": name, "limit": limit},
-            on_response=on_response,
-        )
+        if limit is not None and limit <= GRAPHQL_PAGE_SIZE:
+            outcome = _graphql(
+                deps,
+                _PR_METADATA_QUERY,
+                {"owner": owner, "name": name, "limit": limit},
+                on_response=on_response,
+            )
+        else:
+            outcome = _paged_pr_payload(
+                deps,
+                owner,
+                name,
+                limit=limit,
+                page_size=GRAPHQL_PAGE_SIZE,
+                comment_bodies=False,
+                reviews=False,
+                on_response=on_response,
+                query=_PR_METADATA_PAGED_QUERY,
+                keep_partial=True,
+            )
     except (PartialResultsError, ThrottledError, httpx.HTTPError) as exc:
         return ChannelResult(
             status="partial", note=_fault_note(exc), failure_kind=FailureKind.RETRYABLE
@@ -1307,7 +1598,7 @@ def detect_pr_metadata(
     if outcome.status != "ok":
         status, note = "partial", outcome.note
     else:
-        note = f"window: most recent {limit} PRs (metadata only)"
+        note = f"window: {window_span(limit, 'most recent')} PRs (metadata only)"
     hits = match_pr_metadata(pack, prs, agents, forge="github") + match_pr_authors(
         pack, prs, agents, forge="github"
     )

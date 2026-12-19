@@ -44,6 +44,7 @@ from detect.gitio import (
 from detect.packs import Pack
 from detect.repo_walk import RepoWalkSession, WalkAnomaly, walk_windows_with_records
 from detect.structured import content_candidates, evaluate_file_rules
+from detect.windows import window_label, window_span
 from enrich.trees_first import FilePresence
 from lib.cancellation import RunCancelled
 
@@ -355,7 +356,7 @@ def detect_history_local(
             )
         ),
     }
-    note = f"window: last {limit} commits"
+    note = f"window: {window_span(limit, 'last')} commits"
     return {
         "author": ChannelResult(hits=tuple(author_hits), status="ok", note=note, stats=stats),
         "commit_trailer": ChannelResult(
@@ -382,7 +383,13 @@ def detect_pr_commits_local(
     gate_reserved: bool = False,
     session: RepoWalkSession | None = None,
     pr_limit: int | None = None,
+    fetch_depth: int | None = None,
 ) -> ChannelResult:
+    """Walk each PR ref ``depth`` commits deep.
+
+    ``fetch_depth`` (default: ``depth``) is the ``git fetch --depth`` for the
+    refs; full-history clones pass an unbounded value so they stay unshallow.
+    """
     empty_stats = {"propagated_oids": (), "commenter_entries": (), "created_at": {}}
     resumed_note = ""
     metrics = phase_metrics.current()
@@ -390,7 +397,7 @@ def detect_pr_commits_local(
     def fetch_and_list() -> dict[int, str]:
         return fetch_pr_refs(
             repo,
-            depth=depth,
+            depth=depth if fetch_depth is None else fetch_depth,
             gate=gate,
             refs=refs,
             gate_reserved=gate_reserved,
@@ -480,9 +487,9 @@ def detect_pr_commits_local(
             )
     hits = dedupe_hits(hits)
     propagated = tuple(sorted({hit.evidence["commit"] for hit in hits}))
-    note = f"local PR refs; depth {depth}"
+    note = f"local PR refs; depth {window_label(depth)}"
     if pr_limit is not None:
-        note = f"local PR refs (newest {pr_limit}); depth {depth}"
+        note = f"local PR refs (newest {pr_limit}); depth {window_label(depth)}"
     if resumed_note:
         note = f"{note}; {resumed_note}"
     if walk_failures:
@@ -539,7 +546,7 @@ def detect_branch_local(
                     {"pr": number, "head": head, "match": hit.evidence["match"]},
                 )
             )
-    note = f"window: last {limit} commits; merge messages only"
+    note = f"window: {window_span(limit, 'last')} commits; merge messages only"
     if pack.branches:
         # Agent-named branches linger on the remote even when nothing was
         # merged, so the head refs catch adoption the merge messages miss.
@@ -555,7 +562,10 @@ def detect_branch_local(
                             {"pr": None, "head": branch, "match": hit.evidence["match"]},
                         )
                     )
-            note = f"window: last {limit} commits; merge messages + remote branch heads"
+            note = (
+                f"window: {window_span(limit, 'last')} commits;"
+                " merge messages + remote branch heads"
+            )
     return ChannelResult(hits=tuple(dedupe_hits(hits)), status="ok", note=note)
 
 

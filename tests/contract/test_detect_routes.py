@@ -191,13 +191,13 @@ def test_detect_status_partial_shows_live_token_pool_health(clean):
 
     body = client.get(f"/partials/detections/{run_id}/status").text
 
-    assert 'class="pool-table"' in body
-    rows = body.split("<tbody>", 1)[1].split("</tbody>", 1)[0].split("<tr>")[1:]
-    assert len(rows) == 4
-    assert '<span class="pool-num">4900</span>' in rows[0]
-    assert '<span class="pool-num">4800</span>' in rows[0]
-    assert ">1/3<" in rows[0]
-    assert "disabled" in rows[3] and "disabled" not in rows[0]
+    assert 'id="detect-token-pool"' in body
+    cells = body.split('id="detect-token-pool"', 1)[1].split('class="tally-cell token-cell')[1:]
+    assert len(cells) == 4
+    assert '<strong class="tally-value">4,800</strong>' in cells[0]
+    assert "REST 4,900 left" in cells[0]
+    assert "1/3 in flight" in cells[0]
+    assert "disabled" in cells[3] and "disabled" not in cells[0]
     assert "private-fingerprint" not in body
 
 
@@ -890,11 +890,26 @@ def test_estimate_partial_reflects_keep_and_depth(clean):
         "?source=git&limit=10&clone_keep=true&clone_depth=250"
     )
     assert "MB kept on disk" in response.text
-    assert "depth 250 commits" in response.text
+    # A client posting only the old clone_depth keeps it as the commit depth.
+    assert "Depth: 250 commits · 100 PRs · 100 commits per PR" in response.text
     assert "clones kept on disk" in response.text
     no_keep = client.get(f"/partials/detections/{source}/estimate?source=git&limit=10")
     assert "deleted after each scan" in no_keep.text
     assert "MB kept on disk" not in no_keep.text
+
+
+def test_estimate_partial_reflects_depth_fields_and_max(clean):
+    client = make_client(clean)
+    source = seed_find_run(clean)
+    response = client.get(
+        f"/partials/detections/{source}/estimate"
+        "?source=api&commit_depth=max&pr_depth=300&pr_commit_depth=MAX"
+    )
+    assert "Depth: all commits · 300 PRs · all commits per PR" in response.text
+    assert "full-history clones" in response.text
+    assert "past 100 commits per PR" in response.text
+    bad = client.get(f"/partials/detections/{source}/estimate?source=api&pr_depth=lots")
+    assert "PR depth must be a whole number" in bad.text
 
 
 V1_CHANNELS = (
@@ -938,8 +953,14 @@ def test_options_page_moves_clone_fields_into_scope_and_disables_api_only_channe
     seed_pack(clean)
     body = client.get(f"/detections/from/{source}").text
     assert body.index('id="detect-scope-section"') < body.index("data-git-field>")
-    assert body.count("data-git-field>") == 2
+    # Keep-clones is the only git-only field; the depth fields serve every method.
+    assert body.count("data-git-field>") == 1
     assert body.index("data-git-field>") < body.index('id="detect-estimate"')
+    for name in ("commit_depth", "pr_depth", "pr_commit_depth"):
+        field = body.index(f'name="{name}"')
+        assert body.index('id="detect-scope-section"') < field < body.index('id="detect-estimate"')
+    assert 'name="clone_depth"' not in body
+    assert '<option value="max">' in body
     assert "unavailable with this detection method" in body
     assert "apiOnlyValues" in body
 

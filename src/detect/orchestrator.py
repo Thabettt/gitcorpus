@@ -64,11 +64,15 @@ class DetectOptions:
     agents: frozenset[str] | None
     channels: frozenset[str]
     limit: int | None = None
-    windows: Mapping[str, int] = field(
+    # None in any window means "Max": read everything the source holds.
+    windows: Mapping[str, int | None] = field(
         default_factory=lambda: {"commits": 100, "prs": 100, "issues": 100}
     )
     source: str = "api"
-    clone_depth: int = 100
+    # Git/hybrid clone depth; None clones full history.
+    clone_depth: int | None = 100
+    # Commits read per pull request (API page size, git PR walk depth).
+    pr_commit_depth: int | None = 100
     clone_keep: bool = False
     # "full" reads every file a content rule could match; "fast" (API only)
     # skips broad-pattern content reads such as every workflow/compose file.
@@ -256,6 +260,7 @@ def _scan_repo(
             agents=options.agents,
             channels=channels,
             on_response=_audit_hook(deps, run_id, ledger, "detect:prs", observer),
+            commit_limit=options.pr_commit_depth,
         )
         for key in _PR_KEYS:
             if key in channels:
@@ -982,7 +987,7 @@ def _fold_summary(
         "channels": dict(sorted(channel_counts.items())),
         "pack_version": pack.version,
         "agents_selected": sorted(spec.agents) if spec.agents is not None else "all",
-        "windows": dict(spec.windows),
+        "windows": {**dict(spec.windows), "pr_commits": spec.pr_commit_depth},
         "commit_ratio": round(ratio, 4) if ratio is not None else None,
         "adoption_level": adoption_level(ratio),
         "first_signal_at": min(firsts, key=_instant) if firsts else None,

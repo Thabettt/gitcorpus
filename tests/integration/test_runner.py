@@ -73,11 +73,15 @@ GRAPHQL_REPO_ALIAS_RE = re.compile(r'(n\d+): repository\(owner: "([^"]+)", name:
 FILE_ALIAS_RE = re.compile(r'(n\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\)')
 
 
-def rest_item_to_graphql_node(item: dict, *, commit_count: int | None = None) -> dict:
+def rest_item_to_graphql_node(
+    item: dict, *, commit_count: int | None = None, committed_date: str | None = None
+) -> dict:
     owner = item.get("owner") or {}
     default_branch_ref: dict = {"name": item.get("default_branch") or "main"}
     if commit_count is not None:
         default_branch_ref["target"] = {"history": {"totalCount": commit_count}}
+    if committed_date is not None:
+        default_branch_ref.setdefault("target", {})["committedDate"] = committed_date
     return {
         "databaseId": item.get("id"),
         "id": item.get("node_id"),
@@ -127,6 +131,7 @@ def graphql_batch_response(
     items_by_full_name: dict[str, dict],
     *,
     commit_counts: dict[int, int] | None = None,
+    committed_dates: dict[int, str] | None = None,
     rate_limit: dict[str, int] | None = None,
     headers: dict[str, str] | None = None,
 ) -> httpx.Response:
@@ -142,7 +147,12 @@ def graphql_batch_response(
         else:
             item_id = item.get("id")
             count = counts.get(item_id) if isinstance(item_id, int) else None
-            data[alias] = rest_item_to_graphql_node(item, commit_count=count)
+            dates = committed_dates or {}
+            data[alias] = rest_item_to_graphql_node(
+                item,
+                commit_count=count,
+                committed_date=dates.get(item_id) if isinstance(item_id, int) else None,
+            )
     if rate_limit is not None:
         data["rateLimit"] = rate_limit
     payload: dict[str, object] = {"data": data}
@@ -622,6 +632,59 @@ def test_run_filter_warns_when_commit_counts_are_missing(clean: Engine):
     assert payload.items == []
     assert (
         "1 repo(s) could not be checked for commit count; results are incomplete"
+        in payload.warnings
+    )
+
+
+def test_run_filter_enforces_last_commit_to(clean: Engine):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = path_of(request)
+        if is_search_request(request):
+            if is_count(request):
+                return count_response(request, 3)
+            return page_response([repo_item(index) for index in (1, 2, 3)])
+        if path == "/graphql":
+            return graphql_batch_response(
+                request,
+                {f"owner{i}/repo{i}": repo_item(i) for i in (1, 2, 3)},
+                committed_dates={
+                    1: "2026-11-15T23:59:00Z",
+                    2: "2026-11-16T00:00:01Z",
+                    3: "2025-03-01T08:00:00Z",
+                },
+            )
+        raise AssertionError(f"unexpected path {path}")
+
+    client, _requests = scripted(handler)
+    payload = run_filter(
+        make_deps(clean, client),
+        spec_for(q="language:python", virtual={"last_commit_to": "2026-11-15"}),
+    )
+    assert sorted(item.repo_id for item in payload.items) == [1, 3]
+    assert payload.items[0].virtuals["last_commit_at"].startswith("20")
+
+
+def test_run_filter_warns_when_last_commit_dates_are_missing(clean: Engine):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = path_of(request)
+        if is_search_request(request):
+            if is_count(request):
+                return count_response(request, 1)
+            return page_response([repo_item(1)])
+        if path == "/graphql":
+            return graphql_batch_response(request, {"owner1/repo1": repo_item(1)})
+        raise AssertionError(f"unexpected path {path}")
+
+    client, _ = scripted(handler)
+    payload = run_filter(
+        make_deps(clean, client),
+        spec_for(q="language:python", virtual={"last_commit_to": "2026-11-15"}),
+        config=RunnerConfig(max_shards=1),
+    )
+
+    assert payload.items == []
+    assert (
+        "1 repo(s) could not be checked for last commit date; results are incomplete"
         in payload.warnings
     )
 

@@ -22,6 +22,8 @@ _BOOL_HINT = "must be true or false"
 _TOPIC_HINT = "must match ^[a-z0-9][a-z0-9-]{0,49}$ (lowercase letters, digits, hyphens)"
 _ISO2_HINT = "must be a known ISO 3166-1 alpha-2 country code, e.g. `DE`"
 _ENUM_HINT = "must be one of: {allowed}"
+_DATE_HINT = "must be a date like `2026-11-15` (YYYY-MM-DD)"
+_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,12 @@ VIRTUAL_FILTERS: Mapping[str, VirtualRule] = {
         to_query=None,
         post="lines of code >= min_loc",
     ),
+    "last_commit_to": VirtualRule(
+        name="last_commit_to",
+        kind="date",
+        to_query=None,
+        post="default-branch last commit date <= last_commit_to",
+    ),
     "max_loc": VirtualRule(
         name="max_loc",
         kind="int",
@@ -157,6 +165,12 @@ def _validate_enum(name: str, value: object, allowed: tuple[str, ...]) -> object
     return value
 
 
+def _validate_date(name: str, value: object) -> object:
+    if not isinstance(value, str) or _DATE_PATTERN.fullmatch(value.strip()) is None:
+        raise VirtualFilterError(name, _DATE_HINT)
+    return value.strip()
+
+
 def validate_virtual(name: str, value: object) -> object:
     rule = VIRTUAL_FILTERS.get(name)
     if rule is None:
@@ -171,6 +185,8 @@ def validate_virtual(name: str, value: object) -> object:
         return _validate_topic(name, value)
     if rule.kind == "iso2":
         return _validate_iso2(name, value)
+    if rule.kind == "date":
+        return _validate_date(name, value)
     if rule.kind == "enum":
         return _validate_enum(name, value, rule.allowed)
     raise VirtualFilterError(name, f"unsupported virtual kind `{rule.kind}`")

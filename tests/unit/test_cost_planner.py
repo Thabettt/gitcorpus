@@ -26,6 +26,7 @@ D12_TABLE = {
     "max_loc": 4,
     "min_commits": 2,
     "max_commits": 2,
+    "last_commit_to": 2,
     "min_language_bytes": 2,
     "max_language_bytes": 2,
 }

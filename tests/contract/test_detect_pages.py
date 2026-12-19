@@ -1492,8 +1492,8 @@ def test_detection_detail_shows_time_elapsed(clean):
     client = make_client(clean)
     response = client.get(f"/detections/{detect_id}")
     assert response.status_code == 200
-    assert 'id="run-elapsed"' in response.text
-    assert "Time elapsed: 2h 0m" in response.text
+    assert "<dt>Time elapsed</dt>" in response.text
+    assert '<dd id="run-elapsed">2h 0m</dd>' in response.text
 
 
 def test_detections_list_shows_time_elapsed(clean):

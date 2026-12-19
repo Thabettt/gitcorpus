@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from detect.orchestrator import CHANNELS
-from serve.detect_spec import DetectSpecError, parse_detect_spec
+from serve.detect_spec import DetectSpecError, detect_spec_to_dict, parse_detect_spec
 
 BASE = {
     "version": 1,
@@ -40,9 +40,24 @@ def test_detect_spec_rejects_a_non_object():
         ({"channels": "file"}, "channels must be a non-empty list"),
         ({"limit": 0}, "limit must be null or a positive integer"),
         ({"limit": False}, "limit must be null or a positive integer"),
-        ({"windows": {"commits": 0}}, "windows.commits must be an integer between 1 and 1000"),
-        ({"windows": {"prs": 1001}}, "windows.prs must be an integer between 1 and 1000"),
-        ({"windows": {"issues": True}}, "windows.issues must be an integer between 1 and 1000"),
+        (
+            {"windows": {"commits": 0}},
+            "windows.commits must be an integer between 1 and 100000 or null (max)",
+        ),
+        (
+            {"windows": {"prs": 100_001}},
+            "windows.prs must be an integer between 1 and 100000 or null (max)",
+        ),
+        ({"windows": {"issues": True}}, "windows.issues must be an integer between 1 and 100000"),
+        ({"windows": {"issues": None}}, "windows.issues must be an integer between 1 and 100000"),
+        (
+            {"windows": {"pr_commits": "max"}},
+            "windows.pr_commits must be an integer between 1 and 100000 or null (max)",
+        ),
+        (
+            {"clone": {"depth": 0}},
+            "clone.depth must be an integer between 1 and 100000 or null (max)",
+        ),
         ({"clone": "deep"}, "clone must be an object"),
     ],
 )
@@ -87,3 +102,38 @@ def test_detect_spec_accepts_explicit_agents_limit_and_partial_windows():
     assert dict(spec.windows) == {"commits": 500, "prs": 100, "issues": 100}
     assert spec.source == "api"
     assert (spec.clone_depth, spec.clone_keep) == (100, False)
+
+
+def test_detect_spec_accepts_max_windows_as_null():
+    spec = parse_detect_spec(
+        {
+            **BASE,
+            "windows": {"commits": None, "prs": None, "issues": 100, "pr_commits": None},
+            "clone": {"depth": None, "keep": False},
+            "source": "git",
+        }
+    )
+    assert dict(spec.windows) == {"commits": None, "prs": None, "issues": 100}
+    assert spec.clone_depth is None
+    assert spec.pr_commit_depth is None
+
+
+def test_detect_spec_per_pr_depth_defaults_keep_older_behaviour():
+    api = parse_detect_spec(BASE)
+    git = parse_detect_spec({**BASE, "source": "git", "clone": {"depth": 400}})
+    assert api.pr_commit_depth == 100
+    # Older git specs walked each PR as deep as the clone.
+    assert git.pr_commit_depth == 400
+
+
+def test_detect_spec_round_trip_writes_pr_commits_only_when_chosen():
+    plain = parse_detect_spec({**BASE, "source": "git", "clone": {"depth": 400}})
+    assert "pr_commits" not in detect_spec_to_dict(plain)["windows"]
+    chosen = parse_detect_spec(
+        {**BASE, "windows": {**BASE["windows"], "pr_commits": 250}, "source": "api"}
+    )
+    doc = detect_spec_to_dict(chosen)
+    assert doc["windows"]["pr_commits"] == 250
+    assert parse_detect_spec(doc) == chosen
+    unbounded = parse_detect_spec({**BASE, "windows": {"pr_commits": None}})
+    assert detect_spec_to_dict(unbounded)["windows"]["pr_commits"] is None

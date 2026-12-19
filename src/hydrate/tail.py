@@ -41,6 +41,7 @@ class RefreshStats:
     unresolved: dict[str, str] = field(default_factory=dict)
     batch: dict = field(default_factory=dict)
     commit_counts: dict[str, int] = field(default_factory=dict)
+    last_commit_at: dict[str, str] = field(default_factory=dict)
     language_bytes: dict[str, dict[str, int]] = field(default_factory=dict)
     fetch_seconds: float = 0.0
     apply_seconds: float = 0.0
@@ -327,6 +328,8 @@ def refresh_repos_batched(
             stats.renamed += 1
         if details.commit_count is not None:
             stats.commit_counts[repo_key] = details.commit_count
+        if details.last_commit_at is not None:
+            stats.last_commit_at[repo_key] = details.last_commit_at
         if details.language_bytes:
             stats.language_bytes[repo_key] = details.language_bytes
     stats.unresolved = {full_name_by_key[key]: reason for key, reason in outcome.unresolved.items()}

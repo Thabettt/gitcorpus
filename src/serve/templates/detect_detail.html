@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Detection {{ run.id if run else "not found" }} · gitcorpus{% endblock %}
 {% block body %}
+{% macro span(lead, value) %}{{ 'all' if value == 'all' else lead ~ ' ' ~ value }}{% endmacro %}
 {% if not run %}
 <section class="panel" id="run-not-found">
   <h1>Detection not found</h1>
@@ -9,16 +10,15 @@
 </section>
 {% else %}
 <section class="panel" id="run-header" data-run-id="{{ run.id }}">
-  <div class="panel-head">
+  <div class="panel-head run-head">
     <h1>Detection #{{ detection.number }} — search #{{ detection.source_run_id }}</h1>
     <span class="run-hash-wrap"><span class="mono" data-hash="{{ run.filter_hash }}">{{ run.hash_short }}</span></span>
   </div>
   {% include "partials/detect_status.html" %}
-  <p class="muted" id="run-elapsed">Time elapsed: {{ run.elapsed if run.elapsed else "—" }}</p>
   {% if detection.summary.skipped_channels %}
   <p class="flag warn">Local-clone scan skipped API-only channels: {{ detection.summary.skipped_channels | join(", ") }}.</p>
   {% endif %}
-  <details id="run-timestamps">
+  <details id="run-timestamps" class="run-disclosure">
     <summary>Technical details</summary>
     <div class="run-meta">
       <span id="run-id" data-field="run">run {{ run.id }}</span>
@@ -44,7 +44,7 @@
           <p>Membership is frozen at search time; signal content is fetched live per repo at detection time. Repos the API could not read are counted as unavailable, never dropped.</p>
         </div>
       </details>
-      <h3>Repos scanned</h3><p>{{ detection.summary.repos_scanned or 0 }}</p>
+      <h3>Repos scanned</h3><p>{{ "{:,}".format(detection.summary.repos_scanned or 0) }}</p>
     </article>
     <article class="card">
       <details class="info-pop">
@@ -54,7 +54,7 @@
           <p>This counts repos, not signals — a repo with 200 trailer hits still counts once here. The per-agent totals below show where the evidence lands.</p>
         </div>
       </details>
-      <h3>With any signal</h3><p>{{ detection.summary.repos_with_signal or 0 }}</p>
+      <h3>With any signal</h3><p>{{ "{:,}".format(detection.summary.repos_with_signal or 0) }}</p>
     </article>
     <article class="card">
       <details class="info-pop">
@@ -64,15 +64,15 @@
           <p>They contribute no evidence and are never presented as clean. Resume the run to pick them up; the count also appears in the run summary.</p>
         </div>
       </details>
-      <h3>Unavailable</h3><p>{{ detection.summary.repos_unavailable or 0 }}</p>
+      <h3>Unavailable</h3><p>{{ "{:,}".format(detection.summary.repos_unavailable or 0) }}</p>
     </article>
     <article class="card">
       <details class="info-pop">
         <summary aria-label="What the windowed commit ratio means">i</summary>
         <div class="info-pop-body">
-          <p>“How much of this repo’s recent work was written with a coding agent?” For each repo we look at the latest {{ detection.windows.commits }} commits on its default branch, and count a commit as agent-assisted when its author, its message (an agent co-author or signature line), or the pull request behind it points to a detected agent.</p>
+          <p>“How much of this repo’s recent work was written with a coding agent?” For each repo we look at {{ span('the latest', detection.windows.commits) }} commits on its default branch, and count a commit as agent-assisted when its author, its message (an agent co-author or signature line), or the pull request behind it points to a detected agent.</p>
           <p>Example: a repo where 12 of its counted commits are flagged shows 12%. The number on this card pools every repo in the run — all flagged commits ÷ all counted commits — so repos with more commits count more; it is not the average of the per-repo percentages.</p>
-          <p>Housekeeping commits (merges, reverts, version bumps) and CI bots are skipped on both sides, and only the latest {{ detection.windows.commits }} commits are seen: older history and quietly-used agents stay invisible, so treat this as a conservative lower bound.</p>
+          <p>Housekeeping commits (merges, reverts, version bumps) and CI bots are skipped on both sides, and only {{ span('the latest', detection.windows.commits) }} commits are seen: older history and quietly-used agents stay invisible, so treat this as a conservative lower bound.</p>
           <p>Levels used by the papers: experimental &lt;1% · limited 1–5% · consistent 5–20% · pervasive &gt;20%.</p>
         </div>
       </details>
@@ -83,7 +83,7 @@
         <summary aria-label="What first signal means">i</summary>
         <div class="info-pop-body">
           <p>The earliest date in the window with agent-attributed evidence: the committed date of the oldest matched commit, or the creation date of the oldest matched PR.</p>
-          <p>Because it comes from the {% if detection.git_mode %}last {{ detection.windows.commits }}-commit default-branch and every-PR-tip walk{% else %}{{ detection.windows.commits }}-commit and most-recent {{ detection.windows.prs }}-PR{% endif %} windows, it is a lower bound — real adoption may predate it. Full-history dating is the clone tier.</p>
+          <p>Because it comes from the {% if detection.git_mode %}{{ span('last', detection.windows.commits) }}-commit default-branch and every-PR-tip walk{% else %}{{ detection.windows.commits }}-commit and most-recent {{ detection.windows.prs }}-PR{% endif %} windows, it is a lower bound — real adoption may predate it. Full-history dating is the clone tier.</p>
         </div>
       </details>
       <h3>First signal</h3><p>{{ detection.first_signal_label or "—" }}</p>
@@ -148,7 +148,7 @@
   {% if detection.summary.partial_channels %}
   <p class="flag warn" id="detection-partials">Partial channels: {% for channel, note in detection.summary.partial_channels.items() %}{{ channel }} ({{ note }}){% if not loop.last %}; {% endif %}{% endfor %}</p>
   {% endif %}
-  <p class="muted">Depth: {% if detection.git_mode %}last {{ detection.windows.commits }} commits on the default branch; the newest {{ detection.windows.prs }} PR refs walked {{ detection.windows.commits }} commits deep — {% if detection.hybrid_mode %}PR descriptions, authors, head branches, labels and dates from the most recent {{ detection.windows.prs }} PRs via the API; issues are API-only{% else %}labels and issues are API-only{% endif %} (windowed){% else %}{{ detection.windows.commits }} commits · {{ detection.windows.prs }} PRs · {{ detection.windows.issues }} issues (windowed){% endif %}.{% if detection.fast_mode %} Fast mode: file contents were read only for rules naming one specific file; broad checks over every workflow and compose file were skipped.{% endif %} Papers’ baseline: ~0.5–1% false positives, ~3% borderline; detection is an undercount. Hover or tap the ⓘ on any card for details.</p>
+  <p class="muted">Depth: {% if detection.git_mode %}{{ span('last', detection.windows.commits) }} commits on the default branch; {{ span('the newest', detection.windows.prs) }} PR refs walked {{ detection.windows.pr_commits }} commits deep — {% if detection.hybrid_mode %}PR descriptions, authors, head branches, labels and dates from {{ span('the most recent', detection.windows.prs) }} PRs via the API; issues are API-only{% else %}labels and issues are API-only{% endif %} (windowed){% else %}{{ detection.windows.commits }} commits · {{ detection.windows.prs }} PRs ({{ detection.windows.pr_commits }} commits each) · {{ detection.windows.issues }} issues (windowed){% endif %}.{% if detection.fast_mode %} Fast mode: file contents were read only for rules naming one specific file; broad checks over every workflow and compose file were skipped.{% endif %} Papers’ baseline: ~0.5–1% false positives, ~3% borderline; detection is an undercount. Hover or tap the ⓘ on any card for details.</p>
 </section>
 <section class="panel" id="detection-evidence">
   <div class="panel-head">
