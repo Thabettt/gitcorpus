@@ -19,6 +19,16 @@
     <h1>Detect agent use — search #{{ source.id }}</h1>
     <p class="muted">Scans the frozen corpus through GitHub’s API on its own allowance and stores evidence per repo. It never calls discovery/search endpoints and never copies code.</p>
   </div>
+  {% if import_info %}
+  <section class="import-preview" id="detect-import-selection">
+    <h2>Imported repository selection</h2>
+    <p><strong>{{ import_info.rows }}</strong> repositories saved for this detection.
+      {% if import_info.total_records is defined %}The file contains <strong>{{ import_info.total_records }}</strong> data records and <strong>{{ import_info.usable_repos }}</strong> usable unique repositories; <strong>{{ import_info.skipped }}</strong> duplicate or invalid records were skipped.{% endif %}</p>
+    {% if import_info.sampling is defined and import_info.sampling.method == 'uniform_without_replacement' %}
+    <p>A random sample of {{ import_info.sampling.selected_count }} out of {{ import_info.sampling.population_count }} usable repositories was selected and saved. Detection and resume use that fixed selection.</p>
+    {% else %}<p>All usable repositories were imported.</p>{% endif %}
+  </section>
+  {% endif %}
   {% if errors %}
   <div id="detect-errors" class="empty-state error-state" role="alert">
     {% for error in errors %}<p>{{ error }}</p>{% endfor %}

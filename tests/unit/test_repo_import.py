@@ -11,6 +11,7 @@ from serve.repo_import import (
     parse_repo_csv,
     parse_repo_file,
     parse_repo_json,
+    select_import_sample,
 )
 
 
@@ -46,6 +47,56 @@ def test_parse_skips_malformed_and_duplicate_rows():
     assert [row.full_name for row in parsed.rows] == ["octo/one", "octo/two"]
     assert parsed.rows[1].stargazers is None
     assert parsed.skipped == 3
+    assert parsed.total_records == 5
+
+
+def test_count_csv_records_with_multiline_fields_and_long_evidence():
+    import csv
+    import io
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["repo", "evidence"])
+    writer.writerow(["owner/one", 'multiple\nlines, commas, and quotes "here"'])
+    writer.writerow(["owner/two", "x" * 150_000])
+    parsed = parse_repo_csv(output.getvalue())
+    assert parsed.total_records == len(parsed.rows) == 2
+
+
+def test_sample_is_unique_replayable_and_not_the_first_n_rows():
+    parsed = parse_repo_csv(
+        "repo,stars\n" + "".join(f"owner/repo{i},{i + 1}\n" for i in range(100))
+    )
+    selected, metadata = select_import_sample(parsed, "10", seed="replay-seed")
+    replay, replay_metadata = select_import_sample(parsed, "10", seed=metadata["sampling"]["seed"])
+    assert selected.rows == replay.rows
+    assert metadata == replay_metadata
+    assert len(selected.rows) == len({r.full_name for r in selected.rows}) == 10
+    assert selected.rows != parsed.rows[:10]
+    assert set(selected.rows) <= set(parsed.rows)
+    assert metadata["sampling"]["population_count"] == 100
+    assert metadata["total_records"] == 100
+    assert metadata["sampled_out"] == 90
+
+
+@pytest.mark.parametrize("size", ["0", 0, "-1", "101", "1.5", "bad"])
+def test_sample_rejects_invalid_sizes(size):
+    parsed = parse_repo_csv("repo\nowner/one\nowner/two\n")
+    with pytest.raises(RepoImportError, match="sample size"):
+        select_import_sample(parsed, size)
+
+
+def test_all_records_remain_the_default_and_skipped_counts_are_separate():
+    parsed = parse_repo_csv("repo\nowner/one\nOWNER/ONE\nbad\nowner/two\n")
+    full, metadata = select_import_sample(parsed)
+    assert full.rows == parsed.rows
+    assert metadata["sampling"]["method"] == "all"
+    assert metadata["sampling"]["seed"] is None
+    sample, metadata = select_import_sample(parsed, "1", seed="fixed")
+    assert len(sample.rows) == 1 and sample.skipped == 2
+    assert metadata["total_records"] == 4
+    assert metadata["usable_repos"] == 2
+    assert metadata["sampled_out"] == 1
 
 
 def test_parse_rejects_missing_name_column():

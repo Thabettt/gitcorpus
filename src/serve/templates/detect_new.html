@@ -39,13 +39,36 @@
     </section>
     <section class="detect-source" id="detect-from-csv">
       <h2>From a CSV or JSON file</h2>
-      <p class="detect-source-note">The import becomes a frozen search run; you’ll choose the pack and channels on the next page.</p>
-      <form action="/detections/new" method="post" enctype="multipart/form-data">
+      <p class="detect-source-note">Choose a file to count its records, then scan all usable repositories or select a random sample. You’ll choose the pack and channels on the next page.</p>
+      <form id="detect-import-form" action="/detections/new" method="post" enctype="multipart/form-data">
         <input type="hidden" name="csrf" value="{{ csrf_token }}">
         <label class="detect-field" for="detect-csv">
           <span class="detect-field-label">File</span>
           <input class="field-input" type="file" id="detect-csv" name="import_file" accept=".csv,.json,text/csv,application/json" required>
         </label>
+      <p id="detect-import-status" class="muted" role="status" aria-live="polite"></p>
+      <section id="detect-import-preview" class="import-preview" hidden>
+        <div class="cards">
+          <article class="card"><h3>Data records in file</h3><p id="detect-import-total">0</p></article>
+          <article class="card"><h3>Usable unique repositories</h3><p id="detect-import-usable">0</p></article>
+          <article class="card"><h3>Duplicate or invalid records skipped</h3><p id="detect-import-skipped">0</p></article>
+        </div>
+        <h3>How many repositories should detection scan?</h3>
+        <p class="muted" id="detect-sample-help">Large lists can take a long time. Move the slider to choose a smaller random sample and reduce the scan workload. Records are sampled without duplicates after invalid rows are removed.</p>
+        <label class="field-label" for="detect-sample-range">Repositories to import</label>
+        <div class="import-sample-controls">
+          <div class="import-sample-slider">
+            <input id="detect-sample-range" type="range" min="1" max="1" value="1" step="1" aria-describedby="detect-sample-help detect-sample-summary" disabled>
+            <div class="import-sample-bounds"><span>1 repository</span><span id="detect-sample-maximum">All repositories</span></div>
+          </div>
+          <label class="field" for="detect-sample-size"><span class="field-label">Exact number</span>
+            <input class="field-input" id="detect-sample-size" type="number" name="sample_size" min="1" max="1" step="1" value="1" aria-describedby="detect-sample-summary" disabled>
+          </label>
+        </div>
+        <p id="detect-sample-summary" role="status" aria-live="polite"></p>
+        <p class="muted">The selection is saved before detection starts. Resuming a scan uses the same repositories. You’ll choose the agents and channels on the next page.</p>
+      </section>
+      <noscript><p class="muted">Enable JavaScript to preview record counts and select a random sample. Without it, the complete usable repository list will be imported.</p></noscript>
         <button id="detect-new-csv" class="button primary" type="submit">Import and continue</button>
       </form>
       <details class="run-disclosure">
@@ -56,4 +79,5 @@
   </div>
   <p><a href="/detections">All detections</a></p>
 </section>
+<script src="/static/detect-import.js" defer></script>
 {% endblock %}
