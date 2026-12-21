@@ -4,6 +4,8 @@ import csv
 import hashlib
 import io
 import json
+import random
+import secrets
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -38,6 +40,41 @@ class ParsedRepo:
 class ParsedRepos:
     rows: tuple[ParsedRepo, ...]
     skipped: int
+
+    @property
+    def total_records(self) -> int:
+        return len(self.rows) + self.skipped
+
+
+def select_import_sample(
+    parsed: ParsedRepos, raw_size: object = None, *, seed: str | None = None
+) -> tuple[ParsedRepos, dict]:
+    """Uniformly sample usable unique repos, then freeze that selection at import."""
+    raw = "" if raw_size is None else str(raw_size).strip()
+    try:
+        count = int(raw) if raw else len(parsed.rows)
+    except ValueError:
+        raise RepoImportError("sample size must be a whole number") from None
+    if not 1 <= count <= len(parsed.rows):
+        raise RepoImportError(f"sample size must be between 1 and {len(parsed.rows)}")
+    sampled = count < len(parsed.rows)
+    actual_seed = (seed or secrets.token_hex(16)) if sampled else None
+    selected = (
+        tuple(random.Random(actual_seed).sample(parsed.rows, count)) if sampled else parsed.rows
+    )
+    metadata = {
+        "total_records": parsed.total_records,
+        "usable_repos": len(parsed.rows),
+        "sampled_out": len(parsed.rows) - count,
+        "sampling": {
+            "method": "uniform_without_replacement" if sampled else "all",
+            "selected_count": count,
+            "population_count": len(parsed.rows),
+            "seed": actual_seed,
+            "algorithm": "python-random-sample-v1" if sampled else None,
+        },
+    }
+    return ParsedRepos(selected, parsed.skipped), metadata
 
 
 def _optional_int(value: object) -> int | None:
@@ -103,6 +140,9 @@ def _collect(records: Iterable[object]) -> ParsedRepos:
 
 
 def parse_repo_csv(raw: bytes | str) -> ParsedRepos:
+    # Detection exports can contain long quoted evidence cells. Never lower this
+    # process-wide limit while concurrent import requests are being parsed.
+    csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024 * 1024))
     text = raw.decode("utf-8-sig", errors="replace") if isinstance(raw, bytes) else raw
     reader = csv.DictReader(io.StringIO(text))
     columns = {
@@ -123,7 +163,10 @@ def parse_repo_csv(raw: bytes | str) -> ParsedRepos:
             normalized_record[column] = value
         return normalized_record
 
-    return _collect(normalized(record) for record in reader)
+    try:
+        return _collect(normalized(record) for record in reader)
+    except csv.Error as exc:
+        raise RepoImportError("the CSV could not be read", str(exc)) from exc
 
 
 def parse_repo_json(raw: bytes | str) -> ParsedRepos:
@@ -271,11 +314,17 @@ def _spec_hash(spec: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def import_repos_as_run(engine: Engine, parsed: ParsedRepos, *, name: str) -> int:
+def import_repos_as_run(
+    engine: Engine, parsed: ParsedRepos, *, name: str, import_metadata: Mapping | None = None
+) -> int:
     spec = {
         "gitcorpus_filter": 1,
         "q": f"import: {name[:200]}",
-        "import": {"rows": len(parsed.rows), "skipped": parsed.skipped},
+        "import": {
+            **dict(import_metadata or {}),
+            "rows": len(parsed.rows),
+            "skipped": parsed.skipped,
+        },
     }
     with engine.begin() as connection:
         owner_ids = _ensure_owners(

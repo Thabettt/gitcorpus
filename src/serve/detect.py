@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -12,7 +13,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import Engine
@@ -67,6 +68,7 @@ from serve.repo_import import (
     RepoImportError,
     import_repos_as_run,
     parse_repo_file,
+    select_import_sample,
 )
 from store.bounded import bounded
 from store.models import RunItem, Runs, TracePack
@@ -609,6 +611,8 @@ def _options_context(
         if selected_channels is None
         else set(channels) & set(selected_channels)
     )
+    source_run = _run_row(engine, run_id)
+    import_info = ((source_run or {}).get("filter_spec") or {}).get("import")
     return {
         "source": {"id": run_id, "eligible": True, "status": "done"},
         "packs": summaries,
@@ -626,6 +630,7 @@ def _options_context(
         "depths": {name: (depths or {}).get(name, str(DEFAULT_WINDOW)) for name, _ in DEPTH_FIELDS},
         "errors": errors_,
         "hints": hints,
+        "import_info": import_info,
     }
 
 
@@ -1202,6 +1207,25 @@ def register_detect(
         engine = engine_factory()
         return _detect_new_response(request, engine, errors_=[], hints=[])
 
+    @application.post("/api/detections/import/preview")
+    async def detect_import_preview(request: Request):
+        if not await validate_csrf(request):
+            return errors.csrf_error_page(request)
+        form = await request.form()
+        upload = form.get("import_file")
+        if upload is None or not getattr(upload, "filename", ""):
+            return JSONResponse({"error": "Choose a CSV or JSON file first."}, status_code=400)
+        raw = await upload.read()
+        try:
+            parsed = await run_in_threadpool(parse_repo_file, str(upload.filename), raw)
+        except RepoImportError as exc:
+            return JSONResponse({"error": exc.message, "hint": exc.hint}, status_code=400)
+        return {
+            "total_records": parsed.total_records,
+            "usable_records": len(parsed.rows),
+            "skipped_records": parsed.skipped,
+        }
+
     @application.post("/detections/new")
     async def detect_new_submit(request: Request):
         if not await validate_csrf(request):
@@ -1212,7 +1236,9 @@ def register_detect(
         if upload is not None and getattr(upload, "filename", ""):
             raw = await upload.read()
             try:
-                parsed = parse_repo_file(str(upload.filename), raw)
+                parsed = await run_in_threadpool(parse_repo_file, str(upload.filename), raw)
+                parsed, import_metadata = select_import_sample(parsed, form.get("sample_size"))
+                import_metadata["source_sha256"] = hashlib.sha256(raw).hexdigest()
             except RepoImportError as exc:
                 return _detect_new_response(
                     request,
@@ -1221,7 +1247,11 @@ def register_detect(
                     hints=[exc.hint] if exc.hint else [],
                 )
             run_id = await run_in_threadpool(
-                import_repos_as_run, engine, parsed, name=str(upload.filename)
+                import_repos_as_run,
+                engine,
+                parsed,
+                name=str(upload.filename),
+                import_metadata=import_metadata,
             )
             return RedirectResponse(f"/detections/from/{run_id}", status_code=303)
         source = str(form.get("source") or "").strip()

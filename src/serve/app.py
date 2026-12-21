@@ -380,6 +380,7 @@ def create_app(
         path_limits={
             "/find": UPLOAD_BODY_LIMIT_BYTES,
             "/detections/new": UNLIMITED_BODY_LIMIT,
+            "/api/detections/import/preview": UNLIMITED_BODY_LIMIT,
         },
     )
 
